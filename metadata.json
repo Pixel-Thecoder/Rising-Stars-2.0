@@ -1,0 +1,6 @@
+{
+  "name": "Rising Star 2.0 V8",
+  "description": "An immersive global football player career simulator starting at age 15 with youth academies, an event-based match engine, dynamic post-match interviews, transfers, national teams, and a playable 48-team World Cup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

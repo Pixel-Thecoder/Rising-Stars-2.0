@@ -1,0 +1,675 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateFootballWorld } from '../data/worldDatabase';
+import { createNewCareer, advanceCalendarDays, processMatchCompletion, findYouthLeagueAndClub } from './careerEngine';
+import { applyTrainingSession } from './playerDevelopment';
+import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick } from './matchEngine';
+import { createInitialWorldCup, simulateWorldCupGroupStage, advanceWorldCupKnockoutRound } from './worldCupEngine';
+import { evaluatePostMatchInterview, applyInterviewResponses, declineInterview } from './interviewEngine';
+import { exportCareerJson, importCareerJson } from './saveEngine';
+import { Fixture } from '../types/game';
+
+test('World database meets scale targets: 20+ countries, 40+ leagues, 600+ clubs, thousands of AI players', () => {
+  const world = generateFootballWorld(2026, 424242);
+  assert.ok(world.countries.length >= 21, `Expected >=21 countries, got ${world.countries.length}`);
+  assert.ok(world.leagues.length >= 40, `Expected >=40 leagues, got ${world.leagues.length}`);
+  assert.ok(world.clubs.length >= 600, `Expected >=600 clubs, got ${world.clubs.length}`);
+  assert.ok(world.aiPlayers.length >= 5000, `Expected >=5000 AI players, got ${world.aiPlayers.length}`);
+  assert.ok(world.competitions.length >= 25, `Expected >=25 domestic/continental cups, got ${world.competitions.length}`);
+});
+
+test('New Career defaults to age 15 youth pathway and advances training & calendar cleanly', () => {
+  const state = createNewCareer({
+    firstName: 'Liam',
+    surname: 'Vance',
+    nationalityId: 'eng',
+    startingAge: 15,
+    hometown: 'Manchester',
+    primaryPosition: 'ST',
+    secondaryPosition: 'LW',
+    preferredFoot: 'Right',
+    heightCm: 175,
+    weightKg: 68,
+    playingStyle: 'Poacher',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 19,
+    personality: 'Determined',
+    pathway: 'Academy Prospect',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#3B2F2F',
+      bootColor: '#10B981',
+    },
+  });
+
+  assert.equal(state.player.age, 15);
+  assert.equal(state.player.squadTier, 'U15');
+  assert.equal(state.player.contract.type, 'Youth');
+
+  const initialEnergy = state.player.energy;
+  const club = state.clubs.find((c) => c.id === state.player.clubId)!;
+  const tr = applyTrainingSession(state.player, 'Finishing', 'Intense', club.coachingQuality, 'Normal', () => 0.2);
+  assert.ok(tr.attributeGains.length >= 1, 'Expected at least 1 attribute gain on favorable roll');
+  assert.ok(state.player.energy < initialEnergy, 'Intense training should consume energy');
+
+  const adv = advanceCalendarDays(state, 7);
+  assert.ok(adv.state.currentDate > '2026-08-10');
+});
+
+test('Match engine produces autonomous goals/assists from buildup sequences without interactive key moments', () => {
+  const state = createNewCareer({
+    firstName: 'Mateo',
+    surname: 'Silva',
+    nationalityId: 'esp',
+    startingAge: 18,
+    hometown: 'Madrid',
+    primaryPosition: 'CAM',
+    preferredFoot: 'Left',
+    heightCm: 178,
+    weightKg: 71,
+    playingStyle: 'Playmaker',
+    archetype: 'Creative Ten',
+    shirtNumber: 10,
+    personality: 'Creative',
+    pathway: 'Established Youth International',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#C68B59',
+      hairStyle: 'Curly',
+      hairColor: '#181412',
+      facialStyle: 'Stubble',
+      eyeColor: '#2B1F1A',
+      bootColor: '#F59E0B',
+    },
+  });
+
+  const fixture = state.upcomingFixtures[0];
+  const home = state.clubs.find((c) => c.id === fixture.homeClubId);
+  const away = state.clubs.find((c) => c.id === fixture.awayClubId);
+
+  let totalGoalsAcrossMatches = 0;
+  let totalGoalsWithAssist = 0;
+  for (let i = 0; i < 8; i++) {
+    const summary = runCompleteAutoMatch(fixture, home, away, state.aiPlayers, state.player, 'home', 1000 + i * 77);
+    assert.equal(summary.userPerformance?.userKeyMomentsTotal ?? 0, 0);
+    const goalEvents = summary.events.filter((e) => e.type === 'goal');
+    assert.equal(goalEvents.length, summary.homeGoals + summary.awayGoals, 'Goal count must match real goal events');
+    totalGoalsAcrossMatches += goalEvents.length;
+    totalGoalsWithAssist += goalEvents.filter((e) => Boolean(e.assistName)).length;
+  }
+  assert.ok(totalGoalsAcrossMatches > 0, 'Autonomous match engine should produce goals over 8 matches');
+  assert.ok(totalGoalsWithAssist > 0, 'Autonomous goal sequences should credit assist providers');
+
+  // Test Knockout Extra Time + Penalties path
+  const koFixture: Fixture = { ...fixture, isKnockout: true };
+  let session = createLiveMatchSession(koFixture, home, away, state.aiPlayers, state.player, 'home', 'Auto', 999);
+  session.homeStrength = 75;
+  session.awayStrength = 75;
+  // Advance to 90' with tied scoreline
+  session.phase = 'second-half';
+  session.minute = 89;
+  session.homeGoals = 1;
+  session.awayGoals = 1;
+  session = advanceMatchTick(session, state.player);
+  assert.equal(session.wentToExtraTime, true);
+
+  session.phase = 'extra-time-2';
+  session.minute = 119;
+  session.homeGoals = 1;
+  session.awayGoals = 1;
+  session = advanceMatchTick(session, state.player);
+  assert.equal(session.wentToPenalties, true);
+  assert.notEqual(session.homePenalties, session.awayPenalties);
+});
+
+test('FIFA World Cup builds 48 teams in 12 groups, advances 32 teams to R32, and crowns a champion', () => {
+  const world = generateFootballWorld(2026, 555);
+  let wc = createInitialWorldCup(world.countries, 2026, '48-Team', 2026);
+  assert.equal(wc.teams.length, 48);
+  assert.equal(wc.groupMatches.length, 72); // 12 groups * 6 matches
+
+  wc = simulateWorldCupGroupStage(wc, 101);
+  assert.equal(wc.phase, 'Knockout');
+  const r32 = wc.knockoutMatches.filter((m) => m.stage === 'R32');
+  assert.equal(r32.length, 16, '48-team World Cup must have 16 Round-of-32 ties (32 teams)');
+
+  for (let round = 0; round < 5; round++) {
+    wc = advanceWorldCupKnockoutRound(wc, 200 + round);
+  }
+  assert.equal(wc.phase, 'Completed');
+  assert.ok(wc.championName && wc.championName.length > 0);
+  assert.ok(wc.awards?.goldenBall);
+});
+
+test('Interview engine respects age/youth gating, handles accept/decline, and reflects chosen answers in news', () => {
+  const state = createNewCareer({
+    firstName: 'Noah',
+    surname: 'Keller',
+    nationalityId: 'ger',
+    startingAge: 15,
+    hometown: 'Munich',
+    primaryPosition: 'CM',
+    preferredFoot: 'Right',
+    heightCm: 174,
+    weightKg: 66,
+    playingStyle: 'Box-to-Box',
+    archetype: 'Engine',
+    shirtNumber: 24,
+    personality: 'Team-oriented',
+    pathway: 'Academy Prospect',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#F2CCB0',
+      hairStyle: 'Short',
+      hairColor: '#7A5438',
+      facialStyle: 'Clean',
+      eyeColor: '#2E5A88',
+      bootColor: '#FFFFFF',
+    },
+  });
+
+  // Ordinary youth match with rating 6.8 should NOT trigger interview at age 15
+  const ordinaryYouthSummary = {
+    fixtureId: 'y1',
+    competitionName: 'U19 League',
+    competitionType: 'Youth League' as const,
+    date: '2026-08-20',
+    homeId: state.player.clubId,
+    awayId: 'opp_1',
+    homeName: 'Youth Home',
+    awayName: 'Youth Away',
+    homeGoals: 1,
+    awayGoals: 1,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    homeStats: { possession: 50, shots: 8, shotsOnTarget: 3, passesCompleted: 300, passesAttempted: 380, tackles: 12, interceptions: 8, saves: 2, fouls: 9, corners: 3, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 50, shots: 7, shotsOnTarget: 3, passesCompleted: 290, passesAttempted: 370, tackles: 11, interceptions: 7, saves: 2, fouls: 10, corners: 2, yellowCards: 1, redCards: 0 },
+    events: [],
+    userPerformance: {
+      started: true, minutesPlayed: 90, goals: 0, assists: 0, shots: 1, shotsOnTarget: 0,
+      passesCompleted: 35, passesAttempted: 42, keyPasses: 1, tackles: 2, interceptions: 2, saves: 0,
+      yellowCard: false, redCard: false, rating: 6.8, potm: false, userKeyMomentsTotal: 1,
+    },
+  };
+  const youthInvite = evaluatePostMatchInterview(state.player, ordinaryYouthSummary, {}, [], 123);
+  assert.equal(youthInvite, null, 'Ordinary 15yo youth match should not trigger interview');
+
+  // First-team debut SHOULD trigger interview
+  const debutInvite = evaluatePostMatchInterview(state.player, { ...ordinaryYouthSummary, competitionType: 'League' }, { isFirstTeamDebut: true }, [], 123);
+  assert.ok(debutInvite !== null);
+  assert.equal(debutInvite.status, 'Pending');
+
+  const q = debutInvite.questions[0];
+  const teamOption = q.options.find((o) => o.tone === 'Team-oriented') || q.options[0];
+  const prevTeamTrust = state.player.teamTrust;
+  const { newsItems } = applyInterviewResponses(state.player, debutInvite, [{ questionId: q.id, optionId: teamOption.id }], '2026-08-20');
+  assert.equal(debutInvite.status, 'Completed');
+  assert.ok(newsItems.length === 1);
+  assert.ok(state.player.teamTrust >= prevTeamTrust);
+
+  // Declining a routine interview works without harsh crash
+  const secondInvite = evaluatePostMatchInterview(state.player, { ...ordinaryYouthSummary, competitionType: 'League', userPerformance: { ...ordinaryYouthSummary.userPerformance!, rating: 8.6, goals: 2 } }, { isFirstProGoal: true }, [], 456);
+  assert.ok(secondInvite !== null);
+  const msg = declineInterview(state.player, secondInvite);
+  assert.equal(secondInvite.status, 'Declined');
+  assert.ok(msg.length > 0);
+});
+
+test('Match completion updates career stats & save JSON export/import roundtrips cleanly', () => {
+  const state = createNewCareer({
+    firstName: 'Lucas',
+    surname: 'Costa',
+    nationalityId: 'bra',
+    startingAge: 19,
+    hometown: 'Rio de Janeiro',
+    primaryPosition: 'RW',
+    preferredFoot: 'Left',
+    heightCm: 176,
+    weightKg: 70,
+    playingStyle: 'Inverted Winger',
+    archetype: 'Trickster',
+    shirtNumber: 11,
+    personality: 'Confident',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#9C6B49',
+      hairStyle: 'Curly',
+      hairColor: '#14110F',
+      facialStyle: 'Clean',
+      eyeColor: '#2B1F1A',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fixture = state.upcomingFixtures[0];
+  const home = state.clubs.find((c) => c.id === fixture.homeClubId);
+  const away = state.clubs.find((c) => c.id === fixture.awayClubId);
+  const summary = runCompleteAutoMatch(fixture, home, away, state.aiPlayers, state.player, 'home', 777);
+  const { state: afterMatch } = processMatchCompletion(state, summary);
+
+  assert.equal(afterMatch.recentMatches.length, 1);
+
+  const json = exportCareerJson(afterMatch);
+  const restored = importCareerJson(json);
+  assert.ok(restored.state, restored.error);
+  assert.equal(restored.state.player.firstName, 'Lucas');
+  assert.equal(restored.state.worldCup.teams.length, 48);
+  assert.ok(restored.state.signatureMoves.length === 38);
+  assert.ok(restored.state.leagueRankings.length >= 40);
+});
+
+import {
+  SIGNATURE_MOVES_CATALOG,
+  evaluateSignatureMovesAfterMatch,
+  evaluateSignatureMovesAfterTraining,
+  getSignatureMoveModifier,
+  computePlayingIdentity,
+} from './signatureMovesEngine';
+import {
+  createInitialDecisionMemory,
+  generateDynamicMatchKeyMoment,
+  recordDecision,
+} from './decisionEngine';
+import { computeAllLeagueRankings } from './leagueRankingEngine';
+import { resolveKeyMomentChoice, runInstantMatch } from './matchEngine';
+
+test('V10 Match Control: Pause blocks tick advancement, Instant completes match, and Key Moments require explicit resolution', () => {
+  const state = createNewCareer({
+    firstName: 'Theo',
+    surname: 'Brooks',
+    nationalityId: 'eng',
+    startingAge: 20,
+    hometown: 'Leeds',
+    primaryPosition: 'CM',
+    preferredFoot: 'Right',
+    heightCm: 180,
+    weightKg: 74,
+    playingStyle: 'Deep Playmaker',
+    archetype: 'Controller',
+    shirtNumber: 8,
+    personality: 'Disciplined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#E0B490',
+      hairStyle: 'Short',
+      hairColor: '#3B281B',
+      facialStyle: 'Clean',
+      eyeColor: '#3D5A80',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fixture = state.upcomingFixtures[0];
+  const home = state.clubs.find((c) => c.id === fixture.homeClubId);
+  const away = state.clubs.find((c) => c.id === fixture.awayClubId);
+
+  // 1. Pause preserves state and prevents ticks
+  let session = createLiveMatchSession(fixture, home, away, state.aiPlayers, state.player, 'home', 'Hybrid', 1234, 'Slow', 'Frequent');
+  session = advanceMatchTick(session, state.player, state.signatureMoves, state.decisionMemory);
+  const minBeforePause = session.minute;
+  session.paused = true;
+  const afterPausedTick = advanceMatchTick(session, state.player, state.signatureMoves, state.decisionMemory);
+  assert.equal(afterPausedTick.minute, minBeforePause, 'Paused match must not advance clock');
+
+  // 2. Pending Key Moment locks match progression until resolveKeyMomentChoice is called
+  session.paused = false;
+  const moment = generateDynamicMatchKeyMoment(
+    state.player,
+    state.signatureMoves,
+    state.decisionMemory,
+    {
+      minute: 32,
+      userGoalsFor: 0,
+      userGoalsAgainst: 0,
+      isImportantMatch: false,
+      possessionShare: 52,
+      oppStrength: 70,
+      teamTacticalStyle: 'Possession',
+      teammateName: 'Partner Forward',
+      secondaryTeammateName: 'Winger',
+      recentActionIds: [],
+    },
+    'Home 0 - 0 Away',
+    () => 0.4
+  );
+  session.pendingKeyMoment = moment;
+  const frozenMin = session.minute;
+  const blockedTick = advanceMatchTick(session, state.player, state.signatureMoves, state.decisionMemory);
+  assert.equal(blockedTick.minute, frozenMin, 'Pending decision must freeze match progression without auto-selecting');
+
+  // Resolving clears pendingKeyMoment and logs recentActionIds
+  const chosen = moment.choices[0];
+  const resolved = resolveKeyMomentChoice(session, chosen, state.player, state.signatureMoves);
+  assert.equal(resolved.pendingKeyMoment, null);
+  assert.ok(resolved.recentActionIds.includes(chosen.id));
+
+  // 3. Instant mode finishes completely without stopping for interactive prompts
+  const instantSession = createLiveMatchSession(fixture, home, away, state.aiPlayers, state.player, 'home', 'Manual', 4321, 'Instant', 'Frequent');
+  const finished = runInstantMatch(instantSession, state.player);
+  assert.equal(finished.phase, 'fulltime');
+  assert.equal(finished.pendingKeyMoment, null);
+});
+
+test('V10 Context-Aware Choices prevent impossible GK attacking actions and avoid repetitive recent choices', () => {
+  const gkState = createNewCareer({
+    firstName: 'Marco',
+    surname: 'Bellini',
+    nationalityId: 'ita',
+    startingAge: 21,
+    hometown: 'Turin',
+    primaryPosition: 'GK',
+    preferredFoot: 'Right',
+    heightCm: 192,
+    weightKg: 85,
+    playingStyle: 'Sweeper Keeper',
+    archetype: 'Shot Stopper',
+    shirtNumber: 1,
+    personality: 'Professional',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#DFB697',
+      hairStyle: 'Short',
+      hairColor: '#221814',
+      facialStyle: 'Clean',
+      eyeColor: '#2B2118',
+      bootColor: '#F59E0B',
+    },
+  });
+
+  const gkMoment = generateDynamicMatchKeyMoment(
+    gkState.player,
+    gkState.signatureMoves,
+    gkState.decisionMemory,
+    {
+      minute: 60,
+      userGoalsFor: 1,
+      userGoalsAgainst: 1,
+      isImportantMatch: false,
+      possessionShare: 48,
+      oppStrength: 74,
+      teamTacticalStyle: 'Balanced',
+      teammateName: 'Center Back',
+      secondaryTeammateName: 'Full Back',
+      recentActionIds: [],
+    },
+    'Home 1 - 1 Away',
+    () => 0.3
+  );
+  assert.equal(gkMoment.situationType, 'goalkeeper_threat');
+  assert.ok(gkMoment.choices.every((c) => c.category === 'Goalkeeper'), 'GK should never be offered outfield shooting/dribbling choices');
+
+  // Late lead game management context
+  const attState = createNewCareer({
+    firstName: 'Sander',
+    surname: 'Lind',
+    nationalityId: 'ned',
+    startingAge: 22,
+    hometown: 'Amsterdam',
+    primaryPosition: 'LW',
+    preferredFoot: 'Right',
+    heightCm: 179,
+    weightKg: 72,
+    playingStyle: 'Inside Forward',
+    archetype: 'Playmaker',
+    shirtNumber: 7,
+    personality: 'Creative',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#EED0B8',
+      hairStyle: 'Short',
+      hairColor: '#8B6542',
+      facialStyle: 'Clean',
+      eyeColor: '#3B6E8C',
+      bootColor: '#10B981',
+    },
+  });
+  const lateMoment = generateDynamicMatchKeyMoment(
+    attState.player,
+    attState.signatureMoves,
+    attState.decisionMemory,
+    {
+      minute: 84,
+      userGoalsFor: 2,
+      userGoalsAgainst: 1,
+      isImportantMatch: true,
+      possessionShare: 51,
+      oppStrength: 75,
+      teamTacticalStyle: 'Counter-Attack',
+      teammateName: 'Striker',
+      secondaryTeammateName: 'Midfielder',
+      recentActionIds: ['dyn_late_keep'],
+    },
+    'Home 2 - 1 Away',
+    () => 0.2
+  );
+  assert.equal(lateMoment.situationType, 'protect_late_lead');
+});
+
+test('V10 Signature Moves are earned over sustained performance, never all unlocked at start, and AI players carry moves', () => {
+  assert.equal(SIGNATURE_MOVES_CATALOG.length, 38);
+
+  const state = createNewCareer({
+    firstName: 'Julian',
+    surname: 'Vega',
+    nationalityId: 'esp',
+    startingAge: 19,
+    hometown: 'Valencia',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 181,
+    weightKg: 75,
+    playingStyle: 'Complete Forward',
+    archetype: 'Finisher',
+    shirtNumber: 9,
+    personality: 'Determined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D4A17A',
+      hairStyle: 'Fade',
+      hairColor: '#1B1410',
+      facialStyle: 'Clean',
+      eyeColor: '#2B1F1A',
+      bootColor: '#10B981',
+    },
+  });
+
+  // 1. None unlocked at career start
+  assert.equal(state.signatureMoves.filter((m) => m.level !== 'Locked').length, 0);
+
+  // 2. Boost attributes to threshold, train drills, and verify ONE lucky match still does NOT unlock Finesse Shot
+  state.player.attributes.technical.finishing = 74;
+  state.player.attributes.technical.curve = 70;
+  state.player.coachTrust = 65;
+  evaluateSignatureMovesAfterTraining(state.player, state.signatureMoves, 'Finishing', '2026-08-11');
+  evaluateSignatureMovesAfterTraining(state.player, state.signatureMoves, 'Finishing', '2026-08-12');
+
+  const dummyMatch = {
+    fixtureId: 'sig_m1',
+    competitionName: 'League',
+    competitionType: 'League' as const,
+    date: '2026-08-15',
+    homeId: state.player.clubId,
+    awayId: 'opp_1',
+    homeName: 'Club A',
+    awayName: 'Club B',
+    homeGoals: 2,
+    awayGoals: 0,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    homeStats: { possession: 55, shots: 12, shotsOnTarget: 6, passesCompleted: 400, passesAttempted: 460, tackles: 14, interceptions: 10, saves: 2, fouls: 8, corners: 5, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 45, shots: 6, shotsOnTarget: 2, passesCompleted: 310, passesAttempted: 380, tackles: 12, interceptions: 9, saves: 4, fouls: 10, corners: 2, yellowCards: 2, redCards: 0 },
+    events: [],
+    userPerformance: {
+      started: true, minutesPlayed: 90, goals: 2, assists: 0, shots: 4, shotsOnTarget: 3,
+      passesCompleted: 28, passesAttempted: 34, keyPasses: 2, dribblesCompleted: 2,
+      tackles: 1, interceptions: 0, saves: 0, yellowCard: false, redCard: false,
+      rating: 8.4, potm: true, userKeyMomentsTotal: 2,
+    },
+  };
+
+  evaluateSignatureMovesAfterMatch(state.player, state.signatureMoves, dummyMatch, '2026-08-15');
+  const finesseAfterOne = state.signatureMoves.find((m) => m.moveId === 'shot_finesse')!;
+  assert.equal(finesseAfterOne.level, 'Locked', 'Cannot unlock a signature move from a single match');
+
+  // 3. Two more consistent high-rating matches unlock Finesse Shot to Discovered
+  evaluateSignatureMovesAfterMatch(state.player, state.signatureMoves, { ...dummyMatch, fixtureId: 'sig_m2', date: '2026-08-22' }, '2026-08-22');
+  evaluateSignatureMovesAfterMatch(state.player, state.signatureMoves, { ...dummyMatch, fixtureId: 'sig_m3', date: '2026-08-29' }, '2026-08-29');
+  assert.equal(finesseAfterOne.level, 'Discovered', 'Multi-match consistency unlocks signature move');
+
+  // 4. Overuse penalty in single match reduces modifier
+  assert.ok(getSignatureMoveModifier('Established', 0) > getSignatureMoveModifier('Established', 2));
+
+  // 5. AI players have generated signature moves & Playing Identity updates
+  const skilledAI = state.aiPlayers.filter((a) => a.ovr >= 74);
+  assert.ok(skilledAI.some((a) => (a.signatureMoves?.length || 0) > 0), 'High-OVR AI players should carry signature moves');
+  const identity = computePlayingIdentity(state.player, state.signatureMoves, state.decisionMemory);
+  assert.notEqual(identity.title, 'Emerging Prospect');
+});
+
+test('V10 Decision Memory updates tendencies and World League Rankings compute valid 0-100 scores and seasonal movement', () => {
+  let memory = createInitialDecisionMemory();
+  const baseRisk = memory.tendencies.riskAppetite;
+  const baseCreat = memory.tendencies.creativity;
+  memory = recordDecision(memory, {
+    date: '2026-09-01',
+    season: 2026,
+    context: 'Match',
+    situation: 'Open channel in final third',
+    choiceLabel: 'Thread audacious through ball',
+    toneOrStyle: 'Creative',
+    outcome: 'GOAL',
+    impactSummary: 'Created decisive assist',
+  });
+  assert.equal(memory.entries.length, 1);
+  assert.ok(memory.tendencies.creativity > baseCreat);
+  assert.ok(memory.tendencies.riskAppetite > baseRisk);
+
+  const world = generateFootballWorld(2026, 888);
+  const rankings1 = computeAllLeagueRankings(world.leagues, world.countries, world.clubs, world.aiPlayers, world.competitions);
+  assert.equal(rankings1.length, world.leagues.length);
+  assert.ok(rankings1[0].strengthScore > 50 && rankings1[0].strengthScore <= 100);
+  const topSenior = rankings1.find((r) => !r.isYouth)!;
+  const topYouth = rankings1.find((r) => r.isYouth)!;
+  assert.ok(topSenior.strengthScore > topYouth.strengthScore, 'Senior top leagues must rate higher than youth leagues');
+
+  // Simulate improvement of one league's squads and verify ranking movement tracking
+  const targetLeague = world.leagues.find((l) => !l.isYouth && l.tier === 2);
+  if (targetLeague) {
+    for (const cid of targetLeague.clubIds) {
+      for (const pl of world.aiPlayers.filter((a) => a.clubId === cid)) {
+        pl.ovr = Math.min(95, pl.ovr + 14);
+      }
+    }
+  }
+  const rankings2 = computeAllLeagueRankings(world.leagues, world.countries, world.clubs, world.aiPlayers, world.competitions, rankings1);
+  const movedEntry = targetLeague ? rankings2.find((r) => r.leagueId === targetLeague.id) : undefined;
+  assert.ok(movedEntry && movedEntry.movement > 0, 'Boosted league should show positive rank movement');
+});
+
+test('User club & youth team standings advance on the leaderboard both when playing matches and advancing calendar', () => {
+  const youthCareer = createNewCareer({
+    firstName: 'Jamie',
+    surname: 'Vance',
+    nationalityId: 'eng',
+    startingAge: 15,
+    hometown: 'London',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 176,
+    weightKg: 69,
+    playingStyle: 'Poacher',
+    archetype: 'Finisher',
+    shirtNumber: 19,
+    personality: 'Determined',
+    pathway: 'Academy Prospect',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  // 1. Play upcoming youth match and confirm youth league standings increment
+  const fix = youthCareer.upcomingFixtures[0];
+  const home = youthCareer.clubs.find((c) => c.id === fix.homeClubId);
+  const away = youthCareer.clubs.find((c) => c.id === fix.awayClubId);
+  const summary = runCompleteAutoMatch(fix, home, away, youthCareer.aiPlayers, youthCareer.player, fix.awayClubId === youthCareer.player.clubId ? 'away' : 'home', 4242);
+  const { state: postMatch } = processMatchCompletion(youthCareer, summary);
+
+  const userClub = postMatch.clubs.find((c) => c.id === postMatch.player.clubId)!;
+  const { youthLeague, youthClubId } = findYouthLeagueAndClub(postMatch.leagues, userClub, postMatch.clubs, postMatch.player.squadTier);
+  assert.ok(youthLeague, 'Expected matching domestic youth league');
+  const userYouthRow = youthLeague!.standings.find((s) => s.clubId === youthClubId)!;
+  assert.ok(userYouthRow.played >= 1, `Expected youth squad to have >= 1 played match on leaderboard, got ${userYouthRow.played}`);
+
+  // 2. Advance calendar by 21 days and verify user's parent club senior league table ALSO advances
+  const { state: later } = advanceCalendarDays(postMatch, 21);
+  const seniorLeague = later.leagues.find((l) => l.id === userClub.leagueId)!;
+  const userSeniorRow = seniorLeague.standings.find((s) => s.clubId === userClub.id)!;
+  assert.ok(userSeniorRow.played >= 2, `Expected user's senior club to advance on leaderboard over 21 days, got played=${userSeniorRow.played}`);
+});
+
+test('Match engine produces realistic football scoring rates across 20 simulated fixtures', () => {
+  const career = createNewCareer({
+    firstName: 'Sam',
+    surname: 'Cole',
+    nationalityId: 'eng',
+    startingAge: 20,
+    hometown: 'Manchester',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 181,
+    weightKg: 75,
+    playingStyle: 'Complete Forward',
+    archetype: 'Finisher',
+    shirtNumber: 9,
+    personality: 'Confident',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fixture = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fixture.homeClubId);
+  const away = career.clubs.find((c) => c.id === fixture.awayClubId);
+
+  let totalGoals = 0;
+  let userTeamGoals = 0;
+  let nonZeroMatches = 0;
+  const userSide: 'home' | 'away' = fixture.awayClubId === career.player.clubId ? 'away' : 'home';
+
+  for (let i = 0; i < 20; i++) {
+    const s = runCompleteAutoMatch(fixture, home, away, career.aiPlayers, career.player, userSide, 5000 + i * 131);
+    const matchGoals = s.homeGoals + s.awayGoals;
+    totalGoals += matchGoals;
+    userTeamGoals += userSide === 'home' ? s.homeGoals : s.awayGoals;
+    if (matchGoals > 0) nonZeroMatches++;
+  }
+
+  const avgGoals = totalGoals / 20;
+  assert.ok(avgGoals >= 1.8 && avgGoals <= 4.6, `Expected realistic 1.8-4.6 total goals/match, got ${avgGoals.toFixed(2)}`);
+  assert.ok(userTeamGoals >= 16, `Expected user's team to score consistently over 20 games, got ${userTeamGoals}`);
+  assert.ok(nonZeroMatches >= 14, `Expected most matches to produce goals, got ${nonZeroMatches}/20`);
+});
+
+

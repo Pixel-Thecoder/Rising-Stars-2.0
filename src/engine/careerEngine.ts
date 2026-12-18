@@ -1,0 +1,1200 @@
+import {
+  ActivePage,
+  AwardRecord,
+  Club,
+  DifficultyLevel,
+  Fixture,
+  GameState,
+  KeyMomentFrequency,
+  MatchPlayMode,
+  MatchSpeed,
+  MatchSummary,
+  NewsItem,
+  Objective,
+  PersonalityType,
+  PlayerAppearance,
+  Position,
+  PreferredFoot,
+  SponsorshipOffer,
+  StartingPathway,
+  TransferOffer,
+  UserPlayer,
+} from '../types/game';
+import {
+  buildCupDraw,
+  buildRoundRobinFixtures,
+  createRng,
+  generateAIPlayerName,
+  generateFootballWorld,
+  getStartingClubForPathway,
+  pick,
+  randInt,
+} from '../data/worldDatabase';
+import { CUP_SEEDS } from '../data/countriesAndLeagues';
+import {
+  applySeasonalAgingAndDevelopment,
+  calculateOverallRating,
+  createInitialAttributes,
+  determineSquadPromotion,
+  emptyStatsBucket,
+  getPathwayProfile,
+} from './playerDevelopment';
+import {
+  advanceCupRound,
+  applyMatchResultToStandings,
+  simulateAllWorldFixturesUpToDate,
+} from './competitionEngine';
+import { createInitialWorldCup } from './worldCupEngine';
+import { evaluatePostMatchInterview, InterviewContextFlags } from './interviewEngine';
+import {
+  createInitialSignatureMoves,
+  evaluateSignatureMovesAfterMatch,
+  generateAISignatureMoves,
+} from './signatureMovesEngine';
+import {
+  buildMatchDecisionNote,
+  createInitialDecisionMemory,
+  recordDecision,
+} from './decisionEngine';
+import {
+  computeAllLeagueRankings,
+  getLeagueStrengthInfo,
+} from './leagueRankingEngine';
+
+export interface NewCareerConfig {
+  firstName: string;
+  surname: string;
+  nationalityId: string;
+  secondaryNationalityId?: string;
+  startingAge: number;
+  hometown: string;
+  primaryPosition: Position;
+  secondaryPosition?: Position;
+  preferredFoot: PreferredFoot;
+  heightCm: number;
+  weightKg: number;
+  playingStyle: string;
+  archetype: string;
+  shirtNumber: number;
+  personality: PersonalityType;
+  pathway: StartingPathway;
+  difficulty: DifficultyLevel;
+  appearance: PlayerAppearance;
+}
+
+export function createNewCareer(config: NewCareerConfig): GameState {
+  const seasonYear = 2026;
+  const world = generateFootballWorld(seasonYear, Date.now() % 1000000);
+  const country = world.countries.find((c) => c.id === config.nationalityId) || world.countries[0];
+  const { club: startingClub, squadTier } = getStartingClubForPathway(
+    world.clubs,
+    world.leagues,
+    country.id,
+    config.pathway,
+    config.startingAge
+  );
+
+  const prof = getPathwayProfile(config.pathway, config.startingAge);
+  const attrs = createInitialAttributes(
+    config.primaryPosition,
+    config.secondaryPosition,
+    config.pathway,
+    config.startingAge,
+    config.personality
+  );
+  const ovr = calculateOverallRating(attrs, config.primaryPosition);
+  const rng = createRng(Date.now());
+  const truePotential = randInt(prof.potMin, prof.potMax, rng);
+  const dobYear = seasonYear - config.startingAge;
+
+  const isProAtStart = squadTier === 'First Team' || config.pathway === 'Semi-Professional Prospect';
+
+  const player: UserPlayer = {
+    id: 'user_player',
+    firstName: config.firstName.trim() || 'Alex',
+    surname: config.surname.trim() || 'Mercer',
+    nationality: country.name,
+    secondaryNationality: config.secondaryNationalityId
+      ? world.countries.find((c) => c.id === config.secondaryNationalityId)?.name
+      : undefined,
+    dateOfBirth: `${dobYear}-04-14`,
+    age: config.startingAge,
+    hometown: config.hometown || country.hometowns[0] || 'London',
+    primaryPosition: config.primaryPosition,
+    secondaryPosition: config.secondaryPosition,
+    positionFamiliarity: {
+      [config.primaryPosition]: 100,
+      ...(config.secondaryPosition ? { [config.secondaryPosition]: 78 } : {}),
+    },
+    preferredFoot: config.preferredFoot,
+    heightCm: config.heightCm,
+    weightKg: config.weightKg,
+    playingStyle: config.playingStyle,
+    archetype: config.archetype,
+    shirtNumber: config.shirtNumber,
+    appearance: config.appearance,
+    personality: config.personality,
+    pathway: config.pathway,
+
+    attributes: attrs,
+    ovr,
+    potentialMin: prof.potMin,
+    potentialMax: prof.potMax,
+    truePotential,
+    developmentSpeed: prof.devSpeed,
+
+    clubId: startingClub.id,
+    squadTier,
+    squadRole: squadTier === 'First Team' ? 'Rotation Player' : 'Academy Prospect',
+    contract: {
+      clubId: startingClub.id,
+      type: isProAtStart ? 'Professional' : 'Youth',
+      weeklyWage: prof.wage,
+      yearsRemaining: 2,
+      endSeason: seasonYear + 2,
+      releaseClause: prof.wage * 600,
+      appearanceBonus: Math.round(prof.wage * 0.15),
+      goalBonus: Math.round(prof.wage * 0.25),
+      isLoan: false,
+    },
+    marketValue: Math.round(Math.pow(Math.max(1, ovr - 40), 2.2) * 18000),
+
+    coachTrust: prof.coachTrust,
+    teamTrust: 52,
+    supporterOpinion: 50,
+    morale: 74,
+    confidence: 65,
+    form: 64,
+
+    energy: 96,
+    fitness: 88,
+    fatigue: 6,
+    matchSharpness: 68,
+    injuryRisk: 5,
+    injury: null,
+
+    experience: {
+      youth: config.startingAge <= 17 ? 18 : 35,
+      senior: isProAtStart ? 10 : 0,
+      club: 12,
+      international: config.pathway === 'Established Youth International' ? 22 : 0,
+      bigMatch: 4,
+      tournament: 0,
+      leadership: 8,
+      tactical: 15,
+      position: 25,
+    },
+    reputation: {
+      local: prof.repLocal,
+      national: prof.repNat,
+      international: config.pathway === 'Established Youth International' ? 12 : 2,
+      club: 28,
+      media: prof.repNat,
+    },
+    stats: {
+      youthClub: emptyStatsBucket(),
+      seniorClub: emptyStatsBucket(),
+      youthInternational: emptyStatsBucket(),
+      seniorInternational: emptyStatsBucket(),
+      currentSeasonClub: emptyStatsBucket(),
+      currentSeasonIntl: emptyStatsBucket(),
+    },
+    responsibilities: {
+      academyMentoring: false,
+      teamLeadership: false,
+      viceCaptain: false,
+      captain: false,
+      tacticalLeader: false,
+    },
+    nationalTeamStatus: {
+      currentLevel:
+        config.pathway === 'Established Youth International'
+          ? config.startingAge <= 16
+            ? 'U17'
+            : 'U19'
+          : 'None',
+      calledUp: config.pathway === 'Established Youth International',
+      isCaptain: false,
+      tournamentsPlayed: [],
+    },
+    trainingFocus: config.primaryPosition === 'GK' ? 'Goalkeeper Training' : 'Ball Control',
+    trainingIntensity: 'Normal',
+    retired: false,
+  };
+
+  // Seed initial teammate relationships for the player's club
+  for (const teammate of world.aiPlayers.filter((p) => p.clubId === startingClub.id)) {
+    teammate.relationship = {
+      friendship: randInt(42, 68, rng),
+      respect: randInt(40, 62, rng),
+      chemistry: randInt(45, 65, rng),
+      partnership: randInt(35, 58, rng),
+    };
+  }
+
+  const startDate = `${seasonYear}-08-10`;
+  const userLeague = world.leagues.find((l) => l.id === startingClub.leagueId);
+  const youthMatch = findYouthLeagueAndClub(world.leagues, startingClub, world.clubs, squadTier);
+  const targetLeague = squadTier !== 'First Team' && squadTier !== 'Reserve' && youthMatch.youthLeague ? youthMatch.youthLeague : userLeague;
+
+  const upcomingFixtures = buildUserUpcomingFixtures(world.leagues, startingClub, squadTier, world.clubs, startDate);
+
+  const objectives = generateObjectivesForPlayer(player, seasonYear);
+
+  const initialNews: NewsItem[] = [
+    {
+      id: 'news_init_1',
+      date: startDate,
+      category: squadTier === 'First Team' ? 'Club' : 'Academy',
+      headline: `${startingClub.name} confirm ${player.firstName} ${player.surname} (${player.age}) in ${squadTier} squad`,
+      body: `${config.pathway} ${player.firstName} ${player.surname} joins ${startingClub.name}'s ${squadTier} setup ahead of the ${seasonYear}/${seasonYear + 1} campaign under manager ${startingClub.manager.name}.`,
+      isUserRelated: true,
+    },
+    {
+      id: 'news_init_2',
+      date: startDate,
+      category: 'World Cup',
+      headline: `Road to the ${seasonYear} 48-Team World Cup heats up across six confederations`,
+      body: `National team selectors are monitoring club and youth academies worldwide ahead of the expanded 12-group tournament.`,
+      isUserRelated: false,
+    },
+  ];
+
+  const worldCup = createInitialWorldCup(world.countries, seasonYear, '48-Team');
+  const leagueRankings = computeAllLeagueRankings(
+    world.leagues,
+    world.countries,
+    world.clubs,
+    world.aiPlayers,
+    world.competitions
+  );
+
+  return {
+    version: '10.0.0',
+    saveId: `career_${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    currentDate: startDate,
+    season: seasonYear,
+    dayOfSeason: 1,
+    transferWindowOpen: true,
+    settings: {
+      difficulty: config.difficulty,
+      matchMode: 'Hybrid',
+      autosave: true,
+      worldCupFormat: '48-Team',
+      simSpeed: 'Normal',
+      keyMomentFrequency: 'Selective',
+    },
+    player,
+    signatureMoves: createInitialSignatureMoves(),
+    decisionMemory: createInitialDecisionMemory(),
+    countries: world.countries,
+    leagues: world.leagues,
+    leagueRankings,
+    leagueRankingHistory: [],
+    clubs: world.clubs,
+    aiPlayers: world.aiPlayers,
+    competitions: world.competitions,
+    upcomingFixtures,
+    recentMatches: [],
+    objectives,
+    transferOffers: [],
+    sponsorships: [],
+    interviews: [],
+    askedQuestionIds: [],
+    news: initialNews,
+    timeline: [
+      {
+        id: 'tl_start',
+        date: startDate,
+        season: seasonYear,
+        type: 'Milestone',
+        title: `Career Begins at ${startingClub.name}`,
+        description: `Entered football at age ${player.age} via the ${player.pathway} pathway (${targetLeague?.name || 'Academy'}).`,
+      },
+    ],
+    seasonHistory: [],
+    awardsHistory: [],
+    achievementsUnlocked: [],
+    worldCup,
+    worldCupHistory: [],
+  };
+}
+
+export function findYouthLeagueAndClub(
+  leagues: GameState['leagues'],
+  club: Club,
+  allClubs: Club[],
+  squadTier: UserPlayer['squadTier']
+): { youthLeague: GameState['leagues'][number] | undefined; youthClubId: string } {
+  const youthLeagues = leagues.filter((l) => l.countryId === club.countryId && l.isYouth);
+  if (youthLeagues.length === 0) return { youthLeague: undefined, youthClubId: club.id };
+
+  const preferU18 = squadTier === 'U15' || squadTier === 'U16' || squadTier === 'U17' || squadTier === 'U18';
+  const youthLeague =
+    youthLeagues.find((l) => (preferU18 ? l.youthLevel === 'U18' || l.youthLevel === 'U19' : l.youthLevel === 'U21')) ||
+    youthLeagues[0];
+
+  const clubsById = new Map(allClubs.map((c) => [c.id, c]));
+  const baseName = club.name.toLowerCase();
+  const shortBase = club.shortName.toLowerCase();
+  const matchedId =
+    youthLeague.clubIds.find((cid) => {
+      const yName = (clubsById.get(cid)?.name || '').toLowerCase();
+      return yName.startsWith(baseName) || (shortBase.length >= 3 && yName.startsWith(shortBase));
+    }) ||
+    youthLeague.clubIds[0] ||
+    club.id;
+
+  return { youthLeague, youthClubId: matchedId };
+}
+
+export function buildUserUpcomingFixtures(
+  leagues: GameState['leagues'],
+  club: Club,
+  squadTier: UserPlayer['squadTier'],
+  allClubs: Club[],
+  fromDate: string
+): Fixture[] {
+  const clubLeague = leagues.find((l) => l.id === club.leagueId);
+  const { youthLeague, youthClubId } = findYouthLeagueAndClub(leagues, club, allClubs, squadTier);
+
+  // If player is in Youth Academy (U15-U21), schedule their academy matches (matching their club or mapped youth club in that country)
+  if (squadTier !== 'First Team' && squadTier !== 'Reserve' && youthLeague) {
+    const youthFixtures = youthLeague.fixtures
+      .filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === youthClubId || f.awayClubId === youthClubId))
+      .slice(0, 8)
+      .map((f) => ({
+        ...f,
+        homeClubId: f.homeClubId === youthClubId ? club.id : f.homeClubId,
+        awayClubId: f.awayClubId === youthClubId ? club.id : f.awayClubId,
+        homeName: f.homeClubId === youthClubId ? `${club.name} ${squadTier}` : f.homeName.replace(/\bU\d+\b/, squadTier),
+        awayName: f.awayClubId === youthClubId ? `${club.name} ${squadTier}` : f.awayName.replace(/\bU\d+\b/, squadTier),
+      }));
+    if (youthFixtures.length > 0) return youthFixtures;
+  }
+
+  const seniorFixtures = clubLeague
+    ? clubLeague.fixtures.filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === club.id || f.awayClubId === club.id)).slice(0, 8)
+    : [];
+
+  if (seniorFixtures.length > 0) return seniorFixtures;
+
+  // Fallback friendly if offseason
+  const opp = allClubs.find((c) => c.id !== club.id && c.countryId === club.countryId) || allClubs[0];
+  return [
+    {
+      id: `fix_friendly_${Date.now()}`,
+      competitionId: 'friendly',
+      competitionName: 'Pre-Season Friendly',
+      competitionType: 'Friendly',
+      date: fromDate,
+      homeClubId: club.id,
+      awayClubId: opp.id,
+      homeName: club.name,
+      awayName: opp.name,
+      isKnockout: false,
+      played: false,
+    },
+  ];
+}
+
+export function generateObjectivesForPlayer(player: UserPlayer, season: number): Objective[] {
+  const isYouth = player.squadTier !== 'First Team' && player.squadTier !== 'Reserve';
+  const isAtt = ['ST', 'CF', 'LW', 'RW', 'CAM'].includes(player.primaryPosition);
+  const isGK = player.primaryPosition === 'GK';
+
+  return [
+    {
+      id: `obj_daily_train_${season}`,
+      horizon: 'Training',
+      title: 'Complete Training Sessions',
+      description: 'Maintain high effort across club training sessions.',
+      target: 3,
+      progress: 0,
+      metric: 'training_sessions',
+      completed: false,
+      rewardText: '+3 Coach Trust',
+      seasonCreated: season,
+    },
+    {
+      id: `obj_weekly_trust_${season}`,
+      horizon: 'Weekly',
+      title: isYouth ? 'Impress Youth Coaches' : 'Secure Manager Confidence',
+      description: 'Raise Coach Trust to unlock greater matchday responsibility.',
+      target: isYouth ? 60 : 72,
+      progress: Math.round(player.coachTrust),
+      metric: 'coach_trust',
+      completed: player.coachTrust >= (isYouth ? 60 : 72),
+      rewardText: 'Squad Promotion Progress',
+      seasonCreated: season,
+    },
+    {
+      id: `obj_season_apps_${season}`,
+      horizon: 'Seasonal',
+      title: isYouth ? 'Break Into Senior Action' : 'Establish Season Appearances',
+      description: 'Earn consistent minutes across domestic competitions.',
+      target: isYouth ? 10 : 20,
+      progress: player.stats.currentSeasonClub.appearances,
+      metric: 'appearances',
+      completed: false,
+      rewardText: '+5 Local Reputation',
+      seasonCreated: season,
+    },
+    {
+      id: `obj_season_contrib_${season}`,
+      horizon: 'Seasonal',
+      title: isGK ? 'Command the Penalty Box' : isAtt ? 'Contribute Goals' : 'Create Chances & Assists',
+      description: isGK ? 'Keep clean sheets for your side.' : isAtt ? 'Deliver decisive finishing in front of goal.' : 'Supply assists and tempo control.',
+      target: isGK ? 5 : isAtt ? 8 : 5,
+      progress: isGK ? player.stats.currentSeasonClub.cleanSheets : isAtt ? player.stats.currentSeasonClub.goals : player.stats.currentSeasonClub.assists,
+      metric: isGK ? 'clean_sheets' : isAtt ? 'goals' : 'assists',
+      completed: false,
+      rewardText: '+6 Confidence & Media Attention',
+      seasonCreated: season,
+    },
+    {
+      id: `obj_longterm_wc_${season}`,
+      horizon: 'Long-Term',
+      title: 'Represent Country at the World Cup',
+      description: 'Develop into an international-caliber player and play on the World Cup stage.',
+      target: 1,
+      progress: 0,
+      metric: 'world_cup_apps',
+      completed: false,
+      rewardText: 'Global Legend Milestone',
+      seasonCreated: season,
+    },
+  ];
+}
+
+export function advanceCalendarDays(state: GameState, days: number): { state: GameState; notifications: string[] } {
+  const notifications: string[] = [];
+  const rng = createRng(Date.now() + state.dayOfSeason);
+
+  const cur = new Date(state.currentDate + 'T00:00:00Z');
+  cur.setUTCDate(cur.getUTCDate() + days);
+  const newDate = cur.toISOString().slice(0, 10);
+
+  state.currentDate = newDate;
+  state.dayOfSeason += days;
+
+  // Recover energy & fatigue naturally each day
+  const recBonus = state.player.attributes.physical.recovery / 20;
+  state.player.energy = Math.min(100, Math.round(state.player.energy + days * (5.5 + recBonus)));
+  state.player.fatigue = Math.max(0, Math.round(state.player.fatigue - days * (4.5 + recBonus * 0.5)));
+  state.player.injuryRisk = Math.max(3, Math.round(state.player.fatigue * 0.5));
+
+  // Injury rehabilitation progression
+  if (state.player.injury) {
+    state.player.injury.daysRemaining -= days;
+    state.player.injury.rehabProgress = Math.min(
+      100,
+      Math.round(((state.player.injury.totalDays - Math.max(0, state.player.injury.daysRemaining)) / state.player.injury.totalDays) * 100)
+    );
+    if (state.player.injury.daysRemaining <= 0) {
+      notifications.push(`Cleared for full training after recovering from ${state.player.injury.name}.`);
+      state.news.unshift({
+        id: `news_rec_${Date.now()}`,
+        date: newDate,
+        category: 'Club',
+        headline: `${state.player.firstName} ${state.player.surname} returns to full training`,
+        body: `Medical staff have cleared the ${state.player.primaryPosition} to rejoin full squad drills.`,
+        isUserRelated: true,
+      });
+      state.player.injury = null;
+      state.player.fitness = Math.max(76, state.player.fitness);
+    }
+  }
+
+  // Transfer windows: Aug 1-31 & Jan 1-31
+  const month = cur.getUTCMonth() + 1;
+  state.transferWindowOpen = month === 8 || month === 1 || month === 7;
+
+  // Generate realistic transfer / loan / pro-contract offers periodically
+  if (state.transferWindowOpen && state.transferOffers.filter((o) => o.status === 'Pending').length < 3 && rng() < 0.35) {
+    const newOffer = maybeGenerateOffer(state, rng);
+    if (newOffer) {
+      state.transferOffers.unshift(newOffer);
+      notifications.push(`New ${newOffer.type} offer from ${newOffer.clubName}!`);
+    }
+  }
+
+  // Simulate world league matches up to newDate (preserve user's next unplayed fixture only if its date hasn't already passed)
+  const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
+  const activeNextFix = state.upcomingFixtures[0];
+  const skipFixtureId = activeNextFix && activeNextFix.date >= newDate ? activeNextFix.id : undefined;
+  simulateAllWorldFixturesUpToDate(
+    state.leagues,
+    clubsById,
+    state.aiPlayers,
+    state.player.clubId,
+    newDate,
+    state.dayOfSeason * 1337,
+    skipFixtureId
+  );
+
+  // Advance cups up to newDate
+  for (const comp of state.competitions) {
+    const cupMsg = advanceCupRound(comp, clubsById, state.aiPlayers, state.player.clubId, newDate, state.dayOfSeason * 911);
+    if (cupMsg) {
+      notifications.push(cupMsg);
+      state.news.unshift({
+        id: `news_cup_${comp.id}_${state.season}`,
+        date: newDate,
+        category: 'Club',
+        headline: cupMsg,
+        body: `Historic celebrations follow the conclusion of the ${comp.name}.`,
+        isUserRelated: comp.winnerClubId === state.player.clubId,
+      });
+    }
+  }
+
+  // Check National Team call-up periodically
+  const userCountry = state.countries.find((c) => c.name === state.player.nationality);
+  if (userCountry && !state.player.nationalTeamStatus.calledUp && rng() < 0.14) {
+    const neededOvr = Math.max(54, Math.round(92 - userCountry.fifaRanking * 0.45));
+    if (state.player.ovr >= neededOvr && state.player.age >= 17) {
+      state.player.nationalTeamStatus.calledUp = true;
+      state.player.nationalTeamStatus.currentLevel = 'Senior';
+      state.player.reputation.international = Math.min(100, state.player.reputation.international + 12);
+      notifications.push(`SENIOR CALL-UP: ${userCountry.name} selected you for international duty!`);
+      state.timeline.unshift({
+        id: `tl_intl_${Date.now()}`,
+        date: newDate,
+        season: state.season,
+        type: 'International',
+        title: `First Senior Call-Up — ${userCountry.name}`,
+        description: `Earned selection for the ${userCountry.name} senior national squad at age ${state.player.age}.`,
+      });
+      state.news.unshift({
+        id: `news_intl_${Date.now()}`,
+        date: newDate,
+        category: 'International',
+        headline: `${userCountry.name} hand maiden senior call-up to ${state.player.firstName} ${state.player.surname}`,
+        body: `Impressive club displays have earned the ${state.player.age}-year-old a place in the national setup.`,
+        isUserRelated: true,
+      });
+    } else if (state.player.age <= 20 && state.player.ovr >= neededOvr - 16 && state.player.nationalTeamStatus.currentLevel === 'None') {
+      const yLvl = state.player.age <= 16 ? 'U17' : state.player.age <= 18 ? 'U19' : 'U21';
+      state.player.nationalTeamStatus.calledUp = true;
+      state.player.nationalTeamStatus.currentLevel = yLvl;
+      notifications.push(`Youth International Call-Up: ${userCountry.name} ${yLvl}!`);
+    }
+  }
+
+  // Check End-of-Season transition (June 15 of season + 1)
+  if (cur.getUTCFullYear() > state.season && month >= 6) {
+    const seasonMsgs = processSeasonTransition(state, rng);
+    notifications.push(...seasonMsgs);
+  }
+
+  // Refresh user upcoming fixtures
+  const club = clubsById.get(state.player.clubId)!;
+  state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, club, state.player.squadTier, state.clubs, newDate);
+  state.updatedAt = new Date().toISOString();
+
+  return { state: { ...state }, notifications };
+}
+
+function maybeGenerateOffer(state: GameState, rng: () => number): TransferOffer | null {
+  const player = state.player;
+  const currentClub = state.clubs.find((c) => c.id === player.clubId);
+  if (!currentClub) return null;
+
+  // Youth academy player turning 16/17 with high trust gets Pro Contract offer from own club
+  if (player.contract.type === 'Youth' && player.age >= 16 && player.coachTrust >= 58) {
+    return {
+      id: `off_pro_${Date.now()}`,
+      clubId: currentClub.id,
+      clubName: currentClub.name,
+      leagueName: state.leagues.find((l) => l.id === currentClub.leagueId)?.name || 'League',
+      countryFlag: state.countries.find((c) => c.id === currentClub.countryId)?.flag || '⚽',
+      type: 'Pro Contract',
+      fee: 0,
+      weeklyWage: Math.max(1200, Math.round(player.ovr * 45)),
+      contractYears: 3,
+      promisedRole: player.ovr >= currentClub.reputation - 8 ? 'Rotation Player' : 'Fringe Player',
+      releaseClause: Math.max(1500000, player.marketValue * 2),
+      expiresDate: state.currentDate,
+      status: 'Pending',
+    };
+  }
+
+  // Find interested clubs matching player OVR
+  const candidates = state.clubs.filter(
+    (c) =>
+      c.id !== currentClub.id &&
+      Math.abs(c.reputation - (player.ovr + 4)) <= 12 &&
+      !state.leagues.find((l) => l.id === c.leagueId)?.isYouth
+  );
+  if (candidates.length === 0) return null;
+  const suitor = pick(candidates, rng);
+  const suitorLeague = state.leagues.find((l) => l.id === suitor.leagueId);
+  const suitorCountry = state.countries.find((c) => c.id === suitor.countryId);
+  const leagueStrength = getLeagueStrengthInfo(state.leagueRankings, suitor.leagueId);
+  const prestigeMultiplier = leagueStrength ? 0.8 + leagueStrength.strengthScore / 140 : 1.0;
+
+  const isLoan = player.age <= 21 && player.squadTier !== 'First Team' && rng() < 0.65;
+
+  return {
+    id: `off_${Date.now()}_${Math.floor(rng() * 1000)}`,
+    clubId: suitor.id,
+    clubName: suitor.name,
+    leagueName: suitorLeague?.name || 'League',
+    countryFlag: suitorCountry?.flag || '⚽',
+    type: isLoan ? 'Loan' : 'Transfer',
+    fee: isLoan ? 0 : Math.max(250000, Math.round(player.marketValue * (0.9 + rng() * 0.35) * prestigeMultiplier)),
+    weeklyWage: Math.max(player.contract.weeklyWage + 250, Math.round(player.ovr * 75 * prestigeMultiplier)),
+    contractYears: isLoan ? 1 : 4,
+    promisedRole: player.ovr >= suitor.reputation - 4 ? 'First-Team Regular' : 'Rotation Player',
+    releaseClause: Math.max(3000000, Math.round(player.marketValue * 2.5 * prestigeMultiplier)),
+    expiresDate: state.currentDate,
+    status: 'Pending',
+  };
+}
+
+export function processMatchCompletion(
+  state: GameState,
+  summary: MatchSummary
+): { state: GameState; milestoneMsgs: string[] } {
+  const milestoneMsgs: string[] = [];
+  const p = state.player;
+  const perf = summary.userPerformance;
+  const isYouth = summary.competitionType === 'Youth League';
+  const isIntl = summary.competitionType === 'International' || summary.competitionType === 'World Cup';
+
+  // Mark league fixture played and update standings
+  const league = state.leagues.find((l) => l.id === state.clubs.find((c) => c.id === p.clubId)?.leagueId);
+  if (summary.competitionType === 'League' || summary.competitionType === 'Youth League') {
+    const fixInLeague = state.leagues
+      .flatMap((l) => l.fixtures)
+      .find((f) => f.id === summary.fixtureId);
+    if (fixInLeague) {
+      fixInLeague.played = true;
+      fixInLeague.result = summary;
+      const fixLeague = state.leagues.find((l) => l.id === fixInLeague.competitionId);
+      if (fixLeague) {
+        const homeStandingId = fixLeague.standings.some((s) => s.clubId === summary.homeId)
+          ? summary.homeId
+          : fixInLeague.homeClubId;
+        const awayStandingId = fixLeague.standings.some((s) => s.clubId === summary.awayId)
+          ? summary.awayId
+          : fixInLeague.awayClubId;
+        applyMatchResultToStandings(fixLeague, homeStandingId, awayStandingId, summary.homeGoals, summary.awayGoals);
+      }
+    }
+  }
+
+  state.recentMatches.unshift(summary);
+  if (state.recentMatches.length > 25) state.recentMatches.pop();
+
+  const flags: InterviewContextFlags = {};
+
+  if (perf && perf.minutesPlayed > 0) {
+    const addBucket = (bucket: ReturnType<typeof emptyStatsBucket>) => {
+      bucket.appearances += 1;
+      if (perf.started) bucket.starts += 1;
+      else bucket.subAppearances += 1;
+      bucket.minutes += perf.minutesPlayed;
+      bucket.goals += perf.goals;
+      bucket.assists += perf.assists;
+      bucket.shots += perf.shots;
+      bucket.shotsOnTarget += perf.shotsOnTarget;
+      bucket.passesCompleted += perf.passesCompleted;
+      bucket.passesAttempted += perf.passesAttempted;
+      bucket.keyPasses += perf.keyPasses;
+      bucket.tacklesWon += perf.tackles;
+      bucket.interceptions += perf.interceptions;
+      bucket.saves += perf.saves;
+      if (perf.yellowCard) bucket.yellowCards += 1;
+      if (perf.redCard) bucket.redCards += 1;
+      bucket.ratingSum += perf.rating;
+      if (perf.potm) bucket.potmAwards += 1;
+      const userGoalsConceded = summary.homeId === p.clubId ? summary.awayGoals : summary.homeGoals;
+      if (userGoalsConceded === 0) bucket.cleanSheets += 1;
+    };
+
+    if (isIntl) {
+      const wasZeroCaps = p.stats.seniorInternational.appearances === 0;
+      if (p.nationalTeamStatus.currentLevel === 'Senior') {
+        addBucket(p.stats.seniorInternational);
+        addBucket(p.stats.currentSeasonIntl);
+        if (wasZeroCaps) {
+          flags.isIntlDebut = true;
+          milestoneMsgs.push('Milestone Unlocked: Senior International Debut!');
+        }
+      } else {
+        addBucket(p.stats.youthInternational);
+      }
+      p.experience.international = Math.min(100, p.experience.international + 3);
+      if (summary.competitionType === 'World Cup') {
+        p.experience.tournament = Math.min(100, p.experience.tournament + 6);
+        if (!state.achievementsUnlocked.includes('First World Cup Appearance')) {
+          state.achievementsUnlocked.push('First World Cup Appearance');
+          milestoneMsgs.push('Achievement Unlocked: First FIFA World Cup Appearance!');
+        }
+      }
+    } else {
+      const wasZeroSenior = p.stats.seniorClub.appearances === 0;
+      const wasZeroProGoals = p.stats.seniorClub.goals === 0;
+      if (isYouth) {
+        addBucket(p.stats.youthClub);
+        p.experience.youth = Math.min(100, p.experience.youth + 2);
+      } else {
+        addBucket(p.stats.seniorClub);
+        p.experience.senior = Math.min(100, p.experience.senior + 2.5);
+        if (wasZeroSenior) {
+          flags.isFirstTeamDebut = true;
+          state.achievementsUnlocked.push('First Senior Appearance');
+          state.timeline.unshift({
+            id: `tl_debut_${Date.now()}`,
+            date: summary.date,
+            season: state.season,
+            type: 'Debut',
+            title: 'First-Team Debut',
+            description: `Made senior debut against ${summary.homeId === p.clubId ? summary.awayName : summary.homeName} (Rating ${perf.rating.toFixed(1)}).`,
+          });
+          milestoneMsgs.push('Milestone Unlocked: First-Team Debut!');
+        }
+        if (wasZeroProGoals && perf.goals > 0) {
+          flags.isFirstProGoal = true;
+          state.achievementsUnlocked.push('First Professional Goal');
+          milestoneMsgs.push('Milestone Unlocked: First Professional Goal!');
+        }
+      }
+      addBucket(p.stats.currentSeasonClub);
+    }
+
+    // Physical & psychological impact
+    p.energy = Math.max(12, p.energy - Math.round(perf.minutesPlayed * 0.28));
+    p.fatigue = Math.min(95, p.fatigue + Math.round(perf.minutesPlayed * 0.24));
+    p.matchSharpness = Math.min(100, p.matchSharpness + 5);
+    p.form = Math.max(25, Math.min(99, Math.round(p.form * 0.65 + perf.rating * 4.2)));
+    p.confidence = Math.max(20, Math.min(99, p.confidence + (perf.rating >= 7.5 ? 4 : perf.rating < 6.0 ? -4 : 1)));
+    p.coachTrust = Math.max(10, Math.min(100, Number((p.coachTrust + (perf.rating - 6.5) * 1.4).toFixed(1))));
+    p.teamTrust = Math.max(15, Math.min(100, Number((p.teamTrust + (perf.assists > 0 ? 1.5 : 0.4)).toFixed(1))));
+    p.reputation.local = Math.min(100, p.reputation.local + (perf.rating >= 7.8 ? 2 : 0));
+    if (!isYouth && perf.goals > 0) {
+      p.reputation.national = Math.min(100, p.reputation.national + perf.goals);
+    }
+
+    // Occasional match injury check
+    const injRng = createRng(Date.now() + perf.minutesPlayed);
+    if (p.fatigue > 80 && injRng() < 0.06) {
+      const days = 14;
+      p.injury = { name: 'Hamstring Strain', severity: 'Minor', daysRemaining: days, totalDays: days, rehabProgress: 0 };
+      milestoneMsgs.push(`Injury Alert: Hamstring Strain (${days} days).`);
+    }
+
+    // Evaluate Signature Move progression from sustained match actions & consistency
+    const sigFeedback = evaluateSignatureMovesAfterMatch(p, state.signatureMoves, summary, summary.date);
+    for (const msg of sigFeedback) {
+      milestoneMsgs.push(msg);
+      state.news.unshift({
+        id: `news_sig_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+        date: summary.date,
+        category: 'Club',
+        headline: `${p.firstName} ${p.surname}: ${msg}`,
+        body: `Consistent matchday execution against ${summary.homeId === p.clubId ? summary.awayName : summary.homeName} elevated ${p.firstName}'s signature repertoire.`,
+        isUserRelated: true,
+      });
+    }
+
+    // Update market value factoring in League Strength prestige
+    const clubLeagueInfo = getLeagueStrengthInfo(state.leagueRankings, league?.id);
+    const leaguePrestigeFactor = clubLeagueInfo ? 0.72 + clubLeagueInfo.strengthScore / 130 : 1.0;
+    p.marketValue = Math.round(Math.pow(Math.max(1, p.ovr - 38), 2.25) * 18500 * leaguePrestigeFactor);
+
+    // Record notable match performance insight into Decision Memory
+    const note = buildMatchDecisionNote(state.decisionMemory, summary);
+    if (note && !state.decisionMemory.lastTurnaroundNotes.includes(note)) {
+      state.decisionMemory.lastTurnaroundNotes = [note, ...state.decisionMemory.lastTurnaroundNotes].slice(0, 6);
+    }
+
+    // Check promotion from academy/reserves
+    const userClub = state.clubs.find((c) => c.id === p.clubId);
+    if (userClub) {
+      const promo = determineSquadPromotion(p, userClub.reputation, userClub.manager.youthTrust);
+      if (promo.promoted) {
+        milestoneMsgs.push(`Promoted to ${promo.newTier} squad!`);
+        state.news.unshift({
+          id: `news_promo_${Date.now()}`,
+          date: summary.date,
+          category: 'Club',
+          headline: `${userClub.name} promote ${p.firstName} ${p.surname} to ${promo.newTier}`,
+          body: `Manager ${userClub.manager.name} rewarded the youngster's training and match displays with a step up to ${promo.newTier}.`,
+          isUserRelated: true,
+        });
+      }
+    }
+
+    // Evaluate Post-Match Interview Invitation factoring decision tendencies
+    flags.decisionMemory = state.decisionMemory;
+    const invite = evaluatePostMatchInterview(p, summary, flags, state.askedQuestionIds, Date.now());
+    if (invite) {
+      state.interviews.unshift(invite);
+      for (const q of invite.questions) {
+        state.askedQuestionIds.push(q.id);
+      }
+      milestoneMsgs.push(`MEDIA REQUEST: ${invite.type} invitation available!`);
+    }
+  }
+
+  // Update Objectives progress
+  for (const obj of state.objectives) {
+    if (obj.completed) continue;
+    if (obj.metric === 'appearances') obj.progress = p.stats.currentSeasonClub.appearances;
+    if (obj.metric === 'goals') obj.progress = p.stats.currentSeasonClub.goals;
+    if (obj.metric === 'assists') obj.progress = p.stats.currentSeasonClub.assists;
+    if (obj.metric === 'clean_sheets') obj.progress = p.stats.currentSeasonClub.cleanSheets;
+    if (obj.metric === 'coach_trust') obj.progress = Math.round(p.coachTrust);
+    if (obj.metric === 'world_cup_apps' && summary.competitionType === 'World Cup') obj.progress += 1;
+    if (obj.progress >= obj.target) {
+      obj.completed = true;
+      p.coachTrust = Math.min(100, p.coachTrust + 3);
+      p.reputation.local = Math.min(100, p.reputation.local + 2);
+      milestoneMsgs.push(`Objective Completed: ${obj.title}`);
+    }
+  }
+
+  // Advance calendar 3 days past match, sync league matchday fixtures, and refresh user fixtures
+  const nextCur = new Date(summary.date + 'T00:00:00Z');
+  nextCur.setUTCDate(nextCur.getUTCDate() + 3);
+  state.currentDate = nextCur.toISOString().slice(0, 10);
+  const club = state.clubs.find((c) => c.id === p.clubId)!;
+  if (league || club) {
+    state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, club, p.squadTier, state.clubs, state.currentDate);
+  }
+  const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
+  simulateAllWorldFixturesUpToDate(
+    state.leagues,
+    clubsById,
+    state.aiPlayers,
+    p.clubId,
+    state.currentDate,
+    state.dayOfSeason * 1337 + 97,
+    state.upcomingFixtures[0]?.id
+  );
+  state.updatedAt = new Date().toISOString();
+
+  return { state: { ...state }, milestoneMsgs };
+}
+
+function processSeasonTransition(state: GameState, rng: () => number): string[] {
+  const msgs: string[] = [];
+  const p = state.player;
+  const userClub = state.clubs.find((c) => c.id === p.clubId)!;
+  const userLeague = state.leagues.find((l) => l.id === userClub.leagueId);
+
+  // Snapshot completed season
+  const sClub = p.stats.currentSeasonClub;
+  const avgRat = sClub.appearances > 0 ? Number((sClub.ratingSum / sClub.appearances).toFixed(2)) : 0;
+  state.seasonHistory.push({
+    season: state.season,
+    clubName: userClub.name,
+    squadTier: p.squadTier,
+    leagueName: userLeague?.name || 'Academy',
+    appearances: sClub.appearances,
+    goals: sClub.goals,
+    assists: sClub.assists,
+    avgRating: avgRat,
+    trophies: [],
+  });
+
+  // Compute Seasonal Individual Awards (Ballon d'Or, Golden Boy, European Golden Shoe)
+  const topScorer = [...state.aiPlayers].sort((a, b) => b.seasonStats.goals - a.seasonStats.goals)[0];
+  const bestStar = [...state.aiPlayers].sort((a, b) => b.ovr * 2 + b.seasonStats.goals - (a.ovr * 2 + a.seasonStats.goals))[0];
+  const bestYouth = [...state.aiPlayers].filter((a) => a.age <= 21).sort((a, b) => b.ovr - a.ovr)[0];
+
+  const userBallonScore = p.ovr * 2 + sClub.goals * 1.4 + sClub.assists;
+  const userWinsBallon = p.squadTier === 'First Team' && userBallonScore > (bestStar ? bestStar.ovr * 2 + bestStar.seasonStats.goals : 190);
+  const awards: AwardRecord[] = [
+    {
+      season: state.season,
+      awardName: "Ballon d'Or",
+      winnerId: userWinsBallon ? p.id : bestStar?.id || 'ai_1',
+      winnerName: userWinsBallon ? `${p.firstName} ${p.surname}` : bestStar?.name || 'Star Player',
+      clubOrNation: userWinsBallon ? userClub.name : state.clubs.find((c) => c.id === bestStar?.clubId)?.name || 'Top Club',
+      isUser: userWinsBallon,
+      statsLine: userWinsBallon ? `${sClub.goals}G ${sClub.assists}A · ${avgRat} Avg` : `${bestStar?.seasonStats.goals || 24}G ${bestStar?.seasonStats.assists || 9}A`,
+    },
+    {
+      season: state.season,
+      awardName: 'Golden Boy',
+      winnerId: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78) ? p.id : bestYouth?.id || 'ai_2',
+      winnerName: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78) ? `${p.firstName} ${p.surname}` : bestYouth?.name || 'Youth Star',
+      clubOrNation: userClub.name,
+      isUser: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78),
+      statsLine: `Age ${p.age <= 21 ? p.age : bestYouth?.age || 19}`,
+    },
+    {
+      season: state.season,
+      awardName: 'Golden Shoe',
+      winnerId: topScorer?.id || 'ai_3',
+      winnerName: topScorer?.name || 'Top Striker',
+      clubOrNation: state.clubs.find((c) => c.id === topScorer?.clubId)?.name || 'League Leader',
+      isUser: false,
+      statsLine: `${topScorer?.seasonStats.goals || 28} goals`,
+    },
+  ];
+  state.awardsHistory.unshift(...awards);
+
+  // Age user & AI world, evolve AI clubs & new youth intake
+  const agingNotes = applySeasonalAgingAndDevelopment(p, rng);
+  msgs.push(...agingNotes);
+
+  // Retirement check for veteran user (36+)
+  if (p.age >= 38 && rng() < 0.35) {
+    p.retired = true;
+    p.retirementAge = p.age;
+    msgs.push(`You announced your retirement from professional football at age ${p.age} after a storied career.`);
+  }
+
+  // Age AI players, retire veterans, generate new 15-16yo academy prospects
+  const retainedAI: typeof state.aiPlayers = [];
+  for (const ai of state.aiPlayers) {
+    ai.age += 1;
+    ai.seasonStats = { appearances: 0, goals: 0, assists: 0, cleanSheets: 0, avgRating: 6.7 };
+    if (ai.age <= 23 && ai.ovr < ai.potential) {
+      ai.ovr = Math.min(ai.potential, ai.ovr + randInt(1, 3, rng));
+    } else if (ai.age >= 31) {
+      ai.ovr = Math.max(45, ai.ovr - randInt(1, 2, rng));
+    }
+    if (ai.age >= 36 && rng() < 0.5) {
+      // Retired — spawn fresh 16yo academy talent for that club
+      const club = state.clubs.find((c) => c.id === ai.clubId);
+      const country = state.countries.find((c) => c.id === club?.countryId) || state.countries[0];
+      if (club) {
+        const newOvr = Math.max(45, club.reputation - randInt(16, 24, rng));
+        retainedAI.push({
+          ...ai,
+          id: `ai_new_${state.season}_${Math.floor(rng() * 100000)}`,
+          name: generateAIPlayerName(country, rng),
+          age: 16,
+          squadTier: 'Youth',
+          ovr: newOvr,
+          potential: randInt(72, 92, rng),
+          careerStats: { appearances: 0, goals: 0, assists: 0, trophies: 0 },
+          signatureMoves: generateAISignatureMoves(ai.position, newOvr, ai.personality, rng),
+        });
+      }
+      continue;
+    }
+    retainedAI.push(ai);
+  }
+  state.aiPlayers = retainedAI;
+
+  // Update League Strength Scores & World Rankings based on completed season performance, squad quality & continental finishes
+  if (state.leagueRankings.length > 0) {
+    state.leagueRankingHistory.unshift({
+      season: state.season,
+      topLeagues: state.leagueRankings.slice(0, 15).map((r) => ({
+        leagueId: r.leagueId,
+        leagueName: r.leagueName,
+        rank: r.rank,
+        strengthScore: r.strengthScore,
+      })),
+    });
+    if (state.leagueRankingHistory.length > 20) state.leagueRankingHistory.pop();
+  }
+  state.leagueRankings = computeAllLeagueRankings(
+    state.leagues,
+    state.countries,
+    state.clubs,
+    state.aiPlayers,
+    state.competitions,
+    state.leagueRankings
+  );
+
+  // Reset user seasonal counters & generate next season fixtures
+  p.stats.currentSeasonClub = emptyStatsBucket();
+  p.stats.currentSeasonIntl = emptyStatsBucket();
+  p.contract.yearsRemaining = Math.max(0, p.contract.yearsRemaining - 1);
+  if (p.contract.isLoan && p.contract.parentClubId && p.contract.loanEndSeason && state.season >= p.contract.loanEndSeason) {
+    p.clubId = p.contract.parentClubId;
+    p.contract.isLoan = false;
+    msgs.push('Loan spell concluded; returned to parent club.');
+  }
+
+  state.season += 1;
+  state.dayOfSeason = 1;
+  state.currentDate = `${state.season}-08-10`;
+  const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
+
+  for (const lg of state.leagues) {
+    lg.standings = lg.clubIds.map((cid) => ({
+      clubId: cid, played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, gd: 0, points: 0, form: [],
+    }));
+    lg.fixtures = buildRoundRobinFixtures(lg.clubIds, lg, state.season, clubsById);
+    lg.currentMatchday = 1;
+  }
+
+  // Refresh cups for new season
+  state.competitions = CUP_SEEDS.map((cs) => {
+    const eligible = cs.countryId
+      ? state.clubs.filter((c) => c.countryId === cs.countryId)
+      : state.clubs.filter((c) => state.countries.find((co) => co.id === c.countryId)?.confederation === cs.confederation);
+    return buildCupDraw(cs, eligible, state.season, rng);
+  });
+
+  // Reset World Cup every 4 years (2026, 2030, 2034...)
+  if (state.season % 4 === 2) {
+    if (state.worldCup.championName) {
+      state.worldCupHistory.unshift({
+        year: state.worldCup.year,
+        champion: state.worldCup.championName,
+        runnerUp: 'Finalist',
+        goldenBoot: state.worldCup.awards?.goldenBoot || '-',
+        goldenBall: state.worldCup.awards?.goldenBall || '-',
+      });
+    }
+    state.worldCup = createInitialWorldCup(state.countries, state.season, state.settings.worldCupFormat);
+  }
+
+  state.objectives = generateObjectivesForPlayer(p, state.season);
+  msgs.push(`Welcome to the ${state.season}/${state.season + 1} season!`);
+  return msgs;
+}
+
+export function acceptTransferOffer(state: GameState, offerId: string): string {
+  const offer = state.transferOffers.find((o) => o.id === offerId);
+  if (!offer || offer.status !== 'Pending') return 'Offer is no longer active.';
+
+  const targetClub = state.clubs.find((c) => c.id === offer.clubId);
+  if (!targetClub) return 'Target club unavailable.';
+
+  const p = state.player;
+  const oldClubId = p.clubId;
+  offer.status = 'Accepted';
+  for (const other of state.transferOffers) {
+    if (other.id !== offer.id && other.status === 'Pending') other.status = 'Expired';
+  }
+
+  if (offer.type === 'Pro Contract' || offer.type === 'Contract Renewal') {
+    p.contract.type = 'Professional';
+    p.contract.weeklyWage = offer.weeklyWage;
+    p.contract.yearsRemaining = offer.contractYears;
+    p.contract.endSeason = state.season + offer.contractYears;
+    p.contract.releaseClause = offer.releaseClause;
+    p.squadRole = offer.promisedRole;
+    if (p.squadTier !== 'First Team') p.squadTier = 'First Team';
+    state.achievementsUnlocked.push('First Professional Contract');
+    state.timeline.unshift({
+      id: `tl_con_${Date.now()}`,
+      date: state.currentDate,
+      season: state.season,
+      type: 'Contract',
+      title: `Signed Professional Contract at ${targetClub.name}`,
+      description: `Agreed ${offer.contractYears}-year pro deal at $${offer.weeklyWage.toLocaleString()}/wk.`,
+    });
+    return `Signed ${offer.contractYears}-year professional contract with ${targetClub.name}!`;
+  }
+
+  p.clubId = targetClub.id;
+  p.squadTier = 'First Team';
+  p.squadRole = offer.promisedRole;
+  p.coachTrust = 54;
+  p.teamTrust = 50;
+  p.contract = {
+    clubId: targetClub.id,
+    type: 'Professional',
+    weeklyWage: offer.weeklyWage,
+    yearsRemaining: offer.contractYears,
+    endSeason: state.season + offer.contractYears,
+    releaseClause: offer.releaseClause,
+    appearanceBonus: Math.round(offer.weeklyWage * 0.15),
+    goalBonus: Math.round(offer.weeklyWage * 0.25),
+    isLoan: offer.type === 'Loan',
+    parentClubId: offer.type === 'Loan' ? oldClubId : undefined,
+    loanEndSeason: offer.type === 'Loan' ? state.season : undefined,
+    promisedRole: offer.promisedRole,
+  };
+
+  state.timeline.unshift({
+    id: `tl_tr_${Date.now()}`,
+    date: state.currentDate,
+    season: state.season,
+    type: offer.type === 'Loan' ? 'Loan' : 'Transfer',
+    title: `${offer.type}: Joined ${targetClub.name}`,
+    description: `${offer.type === 'Loan' ? 'Season-long loan' : `Permanent move ($${offer.fee.toLocaleString()})`} to ${targetClub.name} (${offer.leagueName}).`,
+  });
+  state.news.unshift({
+    id: `news_tr_${Date.now()}`,
+    date: state.currentDate,
+    category: 'Transfer',
+    headline: `OFFICIAL: ${targetClub.name} complete ${offer.type.toLowerCase()} signing of ${p.firstName} ${p.surname}`,
+    body: `${p.firstName} ${p.surname} arrives on a ${offer.contractYears}-year agreement with a promised ${offer.promisedRole} role.`,
+    isUserRelated: true,
+  });
+  state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, targetClub, p.squadTier, state.clubs, state.currentDate);
+  return `Completed ${offer.type.toLowerCase()} move to ${targetClub.name}!`;
+}
+
+export function generateSponsorshipIfEligible(state: GameState): SponsorshipOffer[] {
+  const rep = state.player.reputation.national + state.player.reputation.international;
+  if (rep < 25 || state.sponsorships.length >= 2) return state.sponsorships;
+  const brands: { brand: string; category: SponsorshipOffer['category']; minRep: number; pay: number }[] = [
+    { brand: 'Apex Strike Boots', category: 'Boots', minRep: 25, pay: 1200 },
+    { brand: 'Veloce Athletic', category: 'Apparel', minRep: 65, pay: 4500 },
+    { brand: 'HydraPro Performance', category: 'Beverage', minRep: 100, pay: 9500 },
+  ];
+  for (const b of brands) {
+    if (rep >= b.minRep && !state.sponsorships.some((s) => s.brand === b.brand)) {
+      state.sponsorships.push({
+        id: `sp_${b.brand.replace(/\s+/g, '_')}`,
+        brand: b.brand,
+        category: b.category,
+        weeklyIncome: b.pay,
+        durationSeasons: 2,
+        reputationGain: 3,
+        active: false,
+      });
+    }
+  }
+  return state.sponsorships;
+}
+
+export function getPageMeta(page: ActivePage): { title: string; subtitle: string } {
+  const map: Record<ActivePage, { title: string; subtitle: string }> = {
+    home: { title: 'Career Hub', subtitle: 'Daily schedule, club status, objectives, and latest developments' },
+    'my-player': { title: 'My Player', subtitle: 'Technical, physical, mental, and goalkeeper attributes' },
+    'career-status': { title: 'Career Status', subtitle: 'Contract, squad standing, condition, and responsibilities' },
+    'signature-profile': { title: 'Signature Profile', subtitle: 'Playing identity, signature moves mastery, and unlock requirements' },
+    training: { title: 'Training Ground', subtitle: 'Develop attributes, sharpen match fitness, and coach feedback choices' },
+    matchday: { title: 'Matchday', subtitle: 'Controlled event-based simulation, pacing settings, and confirmed decisions' },
+    club: { title: 'Club Overview', subtitle: 'Facilities, league strength rating, manager identity, and honors' },
+    squad: { title: 'Squad Depth', subtitle: 'First team, reserves, and youth academy rosters' },
+    transfers: { title: 'Transfers & Contracts', subtitle: 'Offers, loans, agent guidance, and league prestige context' },
+    competitions: { title: 'Competitions', subtitle: 'Domestic leagues, strength scores, cups, and continental tournaments' },
+    'world-rankings': { title: 'World League Rankings', subtitle: 'Global 0–100 league strength table, factors, and seasonal movement' },
+    'national-team': { title: 'National Team', subtitle: 'Youth & senior international pathways and caps' },
+    'world-cup': { title: 'FIFA World Cup', subtitle: '48-team tournament groups, knockout bracket, and awards' },
+    'world-football': { title: 'World Football', subtitle: 'Global league browser, clubs, rankings, and Ballon d\'Or' },
+    tasks: { title: 'Tasks & Objectives', subtitle: 'Short-term targets, seasonal goals, and career milestones' },
+    relationships: { title: 'Relationships', subtitle: 'Manager conversations, teammate interactions, and chemistry' },
+    media: { title: 'Media & Interviews', subtitle: 'Press requests, post-match interviews, and media reputation' },
+    'decision-history': { title: 'Decision History', subtitle: 'Recorded match & off-pitch choices, outcomes, and player tendencies' },
+    statistics: { title: 'Career Statistics', subtitle: 'Club, international, youth, and competition-level performance breakdown' },
+    news: { title: 'Football News', subtitle: 'Live headlines generated across clubs, transfers, and tournaments' },
+    'career-history': { title: 'Career History', subtitle: 'Season-by-season timeline, transfers, trophies, and records' },
+    settings: { title: 'Settings & Saves', subtitle: 'Match pacing, gameplay configuration, save slots, and JSON export/import' },
+  };
+  return map[page];
+}
+
+export function updateMatchModeSetting(state: GameState, mode: MatchPlayMode): GameState {
+  return { ...state, settings: { ...state.settings, matchMode: mode } };
+}
+
+export function updateMatchSpeedSetting(state: GameState, simSpeed: MatchSpeed): GameState {
+  return { ...state, settings: { ...state.settings, simSpeed } };
+}
+
+export function updateKeyMomentFrequencySetting(state: GameState, keyMomentFrequency: KeyMomentFrequency): GameState {
+  return { ...state, settings: { ...state.settings, keyMomentFrequency } };
+}
+
+export { recordDecision };
+

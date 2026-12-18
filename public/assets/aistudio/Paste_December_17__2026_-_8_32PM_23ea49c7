@@ -1,0 +1,2243 @@
+# RISING STAR 2.0 — V8
+# THE ULTIMATE FOOTBALL CAREER SIMULATOR
+## COMPLETE MASTER DEVELOPMENT PROMPT
+
+You are an expert game developer, football simulation designer, sports game designer, UI/UX specialist, and software architect.
+
+Your task is to build **RISING STAR 2.0 V8**, a complete, immersive, highly detailed football player career simulator.
+
+This is not a basic football game, static dashboard, or collection of disconnected menus. It must be a living football world in which the player experiences an entire football career, starting at age 15.
+
+The player should experience:
+
+- Youth academy football.
+- Development and training.
+- First-team opportunities.
+- Professional contracts.
+- Domestic leagues.
+- Domestic cups.
+- Continental competitions.
+- Transfers and loans.
+- Injuries and recovery.
+- Teammate relationships.
+- Manager conversations.
+- Press conferences and post-match interviews.
+- National team selection.
+- International tournaments.
+- FIFA World Cup.
+- Individual awards.
+- Career milestones.
+- Aging and retirement.
+
+The game must simulate the rest of the football world independently of the user.
+
+Every career should feel different.
+
+## CORE DESIGN PRINCIPLES
+
+1. Realistic and coherent football simulation.
+2. Meaningful player decisions.
+3. A deep career starting at age 15.
+4. A large global football database.
+5. Natural match events and statistics.
+6. Goals and assists can happen without interactive key moments.
+7. Dynamic interviews and media interactions.
+8. Functional competitions and tournament progression.
+9. A believable national team career.
+10. A fully playable FIFA World Cup.
+11. Long-term progression across many seasons.
+12. Professional visual presentation.
+13. Reliable saving and loading.
+14. GitHub Pages compatibility.
+
+---
+
+# PART 1 — TECHNICAL FOUNDATION
+
+## 1. Technology
+
+Use:
+
+- HTML5.
+- CSS3.
+- JavaScript.
+- LocalStorage and/or IndexedDB.
+- JSON-based databases.
+- SVG/CSS graphics where appropriate.
+
+Requirements:
+
+- Run in modern browsers.
+- Work on desktop, laptop, tablet, and mobile.
+- Be deployable on GitHub Pages.
+- Require no mandatory backend.
+- Require no mandatory external API keys.
+- Use relative file paths.
+- Support offline play where practical.
+
+Use modular code with separate systems for the match engine, career, players, clubs, competitions, transfers, interviews, news, and saves.
+
+Do not place the entire game in one unmanageable JavaScript file.
+
+## 2. Architecture
+
+Create separate modules for:
+
+- Game initialization.
+- Career creation.
+- Player database.
+- Club database.
+- League database.
+- Competition engine.
+- Match engine.
+- Training engine.
+- Player development.
+- Transfer engine.
+- National team engine.
+- World simulation.
+- Interview engine.
+- Media engine.
+- Relationship engine.
+- Objectives engine.
+- News engine.
+- Statistics engine.
+- Save/load engine.
+- UI rendering.
+
+All modules must use consistent game data.
+
+---
+
+# PART 2 — NEW CAREER
+
+## 3. Career creation
+
+Create a polished multi-step New Career experience.
+
+The default starting age must be **15**.
+
+Allow alternative starting ages from 15 to 21.
+
+Starting at 15 must provide a genuine youth football experience, not automatic first-team selection.
+
+## 4. Player customization
+
+### Personal information
+- First name.
+- Surname.
+- Nationality.
+- Secondary nationality where applicable.
+- Date of birth.
+- Starting age.
+- Hometown.
+
+### Football information
+- Primary position.
+- Secondary position.
+- Preferred foot.
+- Height.
+- Weight.
+- Playing style.
+- Player archetype.
+- Preferred shirt number.
+
+### Appearance
+- Skin tone.
+- Hairstyle.
+- Hair color.
+- Facial appearance.
+- Player portrait.
+- Kit appearance.
+
+### Personality
+- Professional.
+- Ambitious.
+- Confident.
+- Quiet.
+- Determined.
+- Team-oriented.
+- Competitive.
+- Disciplined.
+- Creative.
+
+Personality can influence interactions and development tendencies.
+
+## 5. Positions
+
+Support:
+
+**Goalkeeper:** GK.
+
+**Defenders:** CB, LB, RB, LWB, RWB.
+
+**Midfielders:** CDM, CM, CAM, LM, RM.
+
+**Forwards:** LW, RW, ST, CF.
+
+Support position familiarity and secondary positions.
+
+## 6. Starting pathways
+
+Provide six distinct pathways:
+
+1. Academy Prospect.
+2. Local Talent.
+3. Undiscovered Wonderkid.
+4. Released Academy Player.
+5. Semi-Professional Prospect.
+6. Established Youth International.
+
+Each pathway must affect:
+
+- Starting club.
+- Reputation.
+- Attributes.
+- Potential range.
+- Opportunities.
+- Career objectives.
+- Starting experience.
+- Initial manager expectations.
+
+## 7. Difficulty
+
+Include:
+
+- Casual.
+- Normal.
+- Professional.
+- Realistic.
+
+Difficulty should affect competition, selection pressure, and progression fairly.
+
+## 8. Career confirmation
+
+Show:
+
+- Player profile.
+- Age.
+- Nationality.
+- Position.
+- Starting club.
+- Squad status.
+- Attributes.
+- Potential range.
+- Career pathway.
+- Difficulty.
+- Initial objectives.
+- Starting season.
+
+Allow multiple independent careers. Never overwrite existing saves without confirmation.
+
+---
+
+# PART 3 — GLOBAL FOOTBALL WORLD
+
+## 9. World database
+
+Target:
+
+- 20+ countries.
+- 40+ leagues.
+- 600+ clubs.
+- Thousands of AI players.
+- Hundreds of youth prospects generated across seasons.
+- National teams.
+- Domestic cups.
+- Continental competitions.
+- Youth competitions.
+
+Use real club and competition names where appropriate and generated fictional AI players.
+
+Do not present invented competitions as genuine real-world competitions.
+
+## 10. Countries and leagues
+
+Include:
+
+**England**
+- Premier League.
+- Championship.
+- League One.
+- League Two.
+- National League.
+- Premier League 2.
+- U18 and U21 competitions.
+
+**Spain**
+- La Liga.
+- Segunda División.
+- Primera Federación.
+- Selected lower divisions.
+- División de Honor Juvenil.
+
+**Germany**
+- Bundesliga.
+- 2. Bundesliga.
+- 3. Liga.
+- Selected regional divisions.
+- U19 and U17 competitions.
+
+**Italy**
+- Serie A.
+- Serie B.
+- Serie C.
+- Primavera 1 and 2.
+
+**France**
+- Ligue 1.
+- Ligue 2.
+- Championnat National.
+- U19 and U17 competitions.
+
+**Portugal**
+- Primeira Liga.
+- Liga Portugal 2.
+- Liga 3.
+
+**Netherlands**
+- Eredivisie.
+- Eerste Divisie.
+- Tweede Divisie.
+
+**Scotland**
+- Scottish Premiership.
+- Championship.
+- League One.
+- League Two.
+
+**Belgium**
+- Belgian Pro League.
+- Challenger Pro League.
+
+**Turkey**
+- Süper Lig.
+- 1. Lig.
+- 2. Lig.
+
+**Russia**
+- Russian Premier League.
+- Russian First League.
+- Russian Second League.
+- Youth competitions.
+
+**Brazil**
+- Série A, B, C, D.
+- State championships.
+
+**Argentina**
+- Primera División.
+- Primera Nacional.
+- Lower divisions.
+
+**United States**
+- MLS.
+- USL Championship.
+- USL League One.
+- MLS NEXT.
+
+**Mexico**
+- Liga MX.
+- Liga de Expansión.
+- U23, U19, U17, U15.
+
+**Japan**
+- J1, J2, J3.
+
+**South Korea**
+- K League 1, 2, 3.
+
+**Saudi Arabia**
+- Saudi Pro League.
+- First Division.
+
+**Egypt**
+- Egyptian Premier League.
+- Second Division.
+
+**Morocco**
+- Botola Pro.
+- Botola 2.
+
+**Australia**
+- A-League Men.
+- Selected state competitions.
+
+Make the database expandable to more countries.
+
+## 11. Club data
+
+Every club must have:
+
+- Name.
+- Country.
+- League.
+- Reputation.
+- Stadium.
+- Capacity.
+- Finances.
+- Transfer budget.
+- Wage budget.
+- Facilities.
+- Youth academy.
+- Coaching quality.
+- Manager.
+- Tactical identity.
+- First-team squad.
+- Reserve squad.
+- Youth squads.
+- History.
+- Trophies.
+- Rivalries.
+
+## 12. League simulation
+
+Implement:
+
+- League fixtures.
+- League standings.
+- Points.
+- Goal difference.
+- Goals scored.
+- Promotion.
+- Relegation.
+- Playoffs.
+- Tiebreakers.
+- Season transitions.
+
+Rules must be configurable for each league.
+
+---
+
+# PART 4 — DOMESTIC CUPS AND CONTINENTAL COMPETITIONS
+
+## 13. Domestic cups
+
+Include:
+
+**England**
+- FA Cup.
+- EFL Cup.
+- Community Shield.
+- EFL Trophy.
+- FA Trophy.
+- FA Vase.
+- FA Youth Cup.
+
+**Germany**
+- DFB-Pokal.
+- DFL-Supercup.
+- DFB-Pokal der Junioren.
+
+**Spain**
+- Copa del Rey.
+- Supercopa de España.
+- Copa del Rey Juvenil.
+
+**Italy**
+- Coppa Italia.
+- Supercoppa Italiana.
+- Coppa Italia Primavera.
+
+**France**
+- Coupe de France.
+- Trophée des Champions.
+- Coupe Gambardella.
+
+**Portugal**
+- Taça de Portugal.
+- Taça da Liga.
+- Supertaça.
+
+**Netherlands**
+- KNVB Cup.
+- Johan Cruyff Shield.
+
+**Scotland**
+- Scottish Cup.
+- Scottish League Cup.
+- Scottish Challenge Cup.
+
+**Belgium**
+- Belgian Cup.
+- Belgian Super Cup.
+
+**Turkey**
+- Turkish Cup.
+- Turkish Super Cup.
+
+**Russia**
+- Russian Cup.
+- Russian Super Cup.
+- Russian Youth Championship.
+- Russian Youth Cup.
+
+The Russian Cup should support professional and qualifying lower-division participation pathways.
+
+**Brazil**
+- Copa do Brasil.
+- Supercopa do Brasil.
+- State championships.
+
+**Argentina**
+- Copa Argentina.
+- Supercopa Argentina.
+
+**United States**
+- U.S. Open Cup.
+- Leagues Cup.
+- MLS Cup Playoffs.
+- Supporters' Shield.
+
+**Mexico**
+- Campeón de Campeones.
+- Liga MX competitions.
+
+**Japan**
+- Emperor's Cup.
+- J.League Cup.
+- Japanese Super Cup.
+
+**South Korea**
+- Korean FA Cup.
+
+**Saudi Arabia**
+- King Cup.
+- Saudi Super Cup.
+
+**Egypt**
+- Egypt Cup.
+- Egyptian Super Cup.
+
+**Morocco**
+- Throne Cup.
+
+**Australia**
+- Australia Cup.
+
+Historical competitions must be labeled as historical.
+
+## 14. Continental competitions
+
+**Europe**
+- UEFA Champions League.
+- UEFA Europa League.
+- UEFA Conference League.
+- UEFA Super Cup.
+- UEFA Youth League.
+
+**Asia**
+- AFC Champions League Elite.
+- AFC Champions League Two.
+- AFC Challenge League.
+
+**Africa**
+- CAF Champions League.
+- CAF Confederation Cup.
+- CAF Super Cup.
+
+**North and Central America**
+- CONCACAF Champions Cup.
+
+**South America**
+- Copa Libertadores.
+- Copa Sudamericana.
+- Recopa Sudamericana.
+
+**Oceania**
+- OFC Champions League.
+
+Qualification must be based on domestic results.
+
+Implement qualification rounds, league phases, groups where appropriate, knockout rounds, finals, and prize money.
+
+---
+
+# PART 5 — YOUTH FOOTBALL
+
+## 15. Academy system
+
+Support:
+
+- U15.
+- U16.
+- U17.
+- U18.
+- U19.
+- U20.
+- U21.
+- Reserve teams.
+
+Include:
+
+- Academy training.
+- Youth fixtures.
+- Youth leagues.
+- Youth cups.
+- Individual development plans.
+- Youth coaching.
+- Scouting.
+- Promotions.
+- Reserve appearances.
+- Professional contract offers.
+- Academy releases.
+- Loan opportunities.
+
+## 16. Youth development
+
+Development depends on:
+
+- Potential.
+- Coaching.
+- Training.
+- Playing time.
+- Physical maturity.
+- Technical ability.
+- Mental attributes.
+- Consistency.
+- Injuries.
+- Experience.
+
+Generate new youth players every season.
+
+Potential must never guarantee success.
+
+---
+
+# PART 6 — PLAYER ATTRIBUTES AND DEVELOPMENT
+
+## 17. Technical attributes
+
+- Finishing.
+- Long shots.
+- Shot power.
+- Volleys.
+- Heading.
+- Short passing.
+- Long passing.
+- Vision.
+- Crossing.
+- Curve.
+- Dribbling.
+- Ball control.
+- First touch.
+- Technique.
+- Tackling.
+- Marking.
+- Interceptions.
+- Defensive positioning.
+- Free kicks.
+- Penalties.
+
+## 18. Physical attributes
+
+- Acceleration.
+- Sprint speed.
+- Agility.
+- Balance.
+- Strength.
+- Stamina.
+- Jumping.
+- Natural fitness.
+- Recovery.
+- Mobility.
+
+## 19. Mental attributes
+
+- Decisions.
+- Composure.
+- Concentration.
+- Positioning.
+- Anticipation.
+- Aggression.
+- Bravery.
+- Determination.
+- Leadership.
+- Teamwork.
+- Work rate.
+- Off-the-ball movement.
+- Consistency.
+- Big-match temperament.
+
+## 20. Goalkeeper attributes
+
+- Reflexes.
+- Handling.
+- Diving.
+- Positioning.
+- One-on-one ability.
+- Aerial ability.
+- Communication.
+- Distribution.
+- Kicking.
+- Throwing.
+
+## 21. Development and aging
+
+Use a 1–100 attribute scale.
+
+Track:
+
+- Current ability.
+- Potential range.
+- Development speed.
+- Attribute progression.
+- Position familiarity.
+- Match sharpness.
+- Form.
+
+Support youth development, early professional development, peak years, veteran years, physical decline, and retirement.
+
+Different attributes must decline at different rates.
+
+---
+
+# PART 7 — PLAYER CAREER SYSTEMS
+
+## 22. Coach Trust
+
+Track Coach Trust from 0–100.
+
+It influences:
+
+- Starting selection.
+- Substitute opportunities.
+- Playing time.
+- Position choices.
+- Tactical responsibilities.
+- Promotions.
+- Captaincy.
+- Contract discussions.
+
+Trust changes through training, performances, consistency, professionalism, discipline, teamwork, and conversations.
+
+## 23. Team Trust
+
+Track:
+
+- Overall squad chemistry.
+- Individual teammate relationships.
+- Friendship.
+- Professional respect.
+- On-field understanding.
+- Position partnerships.
+
+Relationships develop through shared matches, successful combinations, training, activities, communication, and leadership.
+
+## 24. Energy, fitness, and fatigue
+
+Track separately:
+
+- Energy.
+- Physical condition.
+- Fatigue.
+- Match sharpness.
+- Injury risk.
+
+Include rest days, recovery sessions, and different training intensities.
+
+## 25. Experience
+
+Track:
+
+- Youth experience.
+- Senior experience.
+- Club experience.
+- International experience.
+- Big-match experience.
+- Tournament experience.
+- Leadership experience.
+- Tactical experience.
+- Position experience.
+
+## 26. Tasks and objectives
+
+Create:
+
+- Daily objectives.
+- Weekly objectives.
+- Training objectives.
+- Match objectives.
+- Monthly objectives.
+- Seasonal objectives.
+- Long-term ambitions.
+
+Examples:
+
+- Complete a training session.
+- Improve a technical attribute.
+- Earn more playing time.
+- Score a goal.
+- Create chances.
+- Help the club avoid relegation.
+- Win a domestic cup.
+- Earn a national team call-up.
+- Play in the World Cup.
+
+Objectives must adapt to the player's position and career stage.
+
+## 27. Manager conversations
+
+Allow conversations about:
+
+- Playing time.
+- Training.
+- Position.
+- Tactical role.
+- Contract.
+- Loan.
+- Transfer interest.
+- Performance feedback.
+- Team expectations.
+
+Choices must have meaningful consequences.
+
+## 28. Teammate interactions
+
+Include:
+
+- Building friendships.
+- Discussing tactics.
+- Encouraging teammates.
+- Celebrating victories.
+- Resolving disagreements.
+- Developing partnerships.
+
+## 29. Player responsibilities
+
+Unlock:
+
+- Academy mentoring.
+- Team leadership.
+- Vice-captaincy.
+- Captaincy.
+- Team talks.
+- Helping younger players.
+- Tactical leadership.
+
+---
+
+# PART 8 — TRAINING
+
+## 30. Training categories
+
+**Technical**
+- Finishing.
+- Passing.
+- Dribbling.
+- Crossing.
+- Ball control.
+- Tackling.
+- Heading.
+
+**Physical**
+- Speed.
+- Strength.
+- Stamina.
+- Agility.
+- Balance.
+- Recovery.
+
+**Mental**
+- Decisions.
+- Composure.
+- Concentration.
+- Vision.
+- Positioning.
+- Leadership.
+
+**Position-specific**
+- Striker movement.
+- Winger attacking.
+- Midfielder playmaking.
+- Defender positioning.
+- Goalkeeper training.
+
+## 31. Training management
+
+Support:
+
+- Individual training.
+- Team training.
+- Training intensity.
+- Rest days.
+- Recovery.
+- Training schedules.
+- Coach feedback.
+- Development targets.
+
+Training must improve attributes gradually and affect fatigue appropriately.
+
+---
+
+# PART 9 — ADVANCED MATCH ENGINE
+
+## 32. Match simulation
+
+Build an event-based football simulation.
+
+Simulate:
+
+- Possession.
+- Passing.
+- Movement.
+- Positioning.
+- Build-up.
+- Attacking transitions.
+- Defensive transitions.
+- Pressing.
+- Tackling.
+- Interceptions.
+- Crosses.
+- Shots.
+- Saves.
+- Fouls.
+- Cards.
+- Substitutions.
+- Injuries.
+- Set pieces.
+- Penalties.
+
+Consider attributes, positions, tactics, fitness, fatigue, form, confidence, experience, opposition strength, and match context.
+
+## 33. Autonomous goals and assists
+
+This is a critical requirement.
+
+Goals and assists must occur naturally even when the user receives no interactive key moments.
+
+A goal must emerge from a believable sequence of football events.
+
+Example:
+
+1. A midfielder wins possession.
+2. A teammate makes a forward run.
+3. The midfielder plays a pass.
+4. The attacker receives the ball.
+5. The attacker creates a shooting opportunity.
+6. The shot results in a goal.
+
+Attribute the scorer and assist provider correctly.
+
+The opposition must also generate goals and assists through the same simulation.
+
+A match may have:
+
+- No goals.
+- One goal.
+- Several goals.
+- No key moments.
+- Multiple key moments.
+- Goals without direct user involvement.
+
+Never generate arbitrary score changes disconnected from football events.
+
+## 34. Hybrid gameplay
+
+Include:
+
+**Auto:** Entire match simulated automatically.
+
+**Manual:** Frequent interactive situations.
+
+**Hybrid:** Continuous simulation with selected interactive key moments.
+
+Hybrid is the default.
+
+## 35. Attacking decisions
+
+- Shoot.
+- Pass.
+- Through ball.
+- Cross.
+- Dribble.
+- Hold possession.
+- Make a run.
+- Change direction.
+- Play a one-two.
+
+## 36. Defensive decisions
+
+- Press.
+- Tackle.
+- Intercept.
+- Track a runner.
+- Hold position.
+- Block a shot.
+- Clear the ball.
+- Challenge for an aerial ball.
+
+## 37. Midfield decisions
+
+- Retain possession.
+- Switch play.
+- Play forward.
+- Pass sideways.
+- Make a forward run.
+- Press the opposition.
+- Support the attack.
+
+## 38. Match interaction outcomes
+
+Outcomes depend on:
+
+- Attributes.
+- Position.
+- Preferred foot.
+- Fitness.
+- Fatigue.
+- Confidence.
+- Experience.
+- Tactics.
+- Opponent ability.
+- Pressure.
+- Team chemistry.
+
+Not every decision should succeed.
+
+The player should sometimes struggle, make mistakes, be substituted, or have an ordinary match.
+
+## 39. Matchday presentation
+
+Display:
+
+- Scoreboard.
+- Match clock.
+- Formations.
+- Lineups.
+- Live commentary.
+- Player rating.
+- Possession.
+- Shots.
+- Shots on target.
+- Passing accuracy.
+- Tackles.
+- Interceptions.
+- Saves.
+- Fouls.
+- Cards.
+- Substitutions.
+- Match events.
+
+Include pre-match, first half, half-time, second half, extra time, penalties, and full-time.
+
+## 40. Match ratings
+
+Calculate ratings from real match contributions.
+
+Consider:
+
+- Goals.
+- Assists.
+- Chances created.
+- Passing.
+- Defensive actions.
+- Saves.
+- Position-specific performance.
+- Mistakes.
+- Tactical contribution.
+
+---
+
+# PART 10 — POST-MATCH INTERVIEWS AND MEDIA SYSTEM
+
+## 41. Dynamic post-match interviews
+
+Create a fully playable post-match interview system.
+
+This is a major feature.
+
+**The player should occasionally receive interview invitations after matches, not automatically after every match.**
+
+Interviews should appear when appropriate, depending on the player's age, status, performance, competition, and media attention.
+
+### Interview frequency
+
+Interviews can occur after:
+
+- A player's first-team debut.
+- A player's first professional goal.
+- A hat-trick.
+- An outstanding performance.
+- A disappointing performance.
+- A major victory.
+- A derby.
+- A cup final.
+- A crucial league match.
+- A promotion-deciding match.
+- A relegation-deciding match.
+- A transfer-related match.
+- A record-breaking performance.
+- An international debut.
+- A major national team victory.
+- A World Cup match.
+- A World Cup knockout match.
+- A major career milestone.
+
+Do not interview the player after every ordinary youth match.
+
+For a 15-year-old academy player, interviews should be less frequent and appropriate to the player's level.
+
+Interview frequency should increase naturally as the player's reputation grows.
+
+### Interview types
+
+Include:
+
+1. Quick post-match interview.
+2. Television interview.
+3. Pitch-side interview.
+4. Club media interview.
+5. Press conference.
+6. International interview.
+7. Tournament interview.
+8. Transfer-related interview.
+9. End-of-season interview.
+10. Special milestone interview.
+
+Different interview types should have different presentation styles and question lengths.
+
+## 42. Interview presentation
+
+When an interview becomes available, display a notification such as:
+
+"MEDIA REQUEST — You have been invited to speak to the press following your latest performance."
+
+The player can:
+
+- Accept the interview.
+- Decline the interview.
+
+Declining should be a valid choice.
+
+The consequences should be reasonable and context-dependent. Declining an ordinary interview should not create major negative consequences.
+
+Show:
+
+- Journalist or media outlet.
+- Interview type.
+- Match or event.
+- Interview introduction.
+- Question.
+- Available answers.
+- Interview progress.
+
+Use a professional interview screen with a journalist-style presentation.
+
+## 43. Dynamic interview questions
+
+Questions must be generated from actual match events and career context.
+
+Examples:
+
+### After a win
+- "Congratulations on the victory. How important was this result for the team?"
+- "What made the difference today?"
+- "Did you expect the match to be this difficult?"
+
+### After a defeat
+- "A disappointing result today. What do you think went wrong?"
+- "How difficult was it to recover after conceding?"
+- "What needs to improve before the next match?"
+
+### After scoring
+- "You found the net today. How does it feel?"
+- "Can you describe the goal?"
+- "Was that something you had practiced in training?"
+
+### After an assist
+- "You provided an important assist today. How did you see that opportunity?"
+- "How important is your partnership with your teammate?"
+
+### After a poor performance
+- "You seemed to have a difficult afternoon. How do you assess your performance?"
+- "Do you feel you could have done more?"
+
+### After a debut
+- "You made your first-team debut today. What does this moment mean to you?"
+- "How did you feel when you entered the pitch?"
+
+### After a derby
+- "What does winning this derby mean to the supporters?"
+- "Could you feel the atmosphere before kickoff?"
+
+### After a major tournament match
+- "How important was this result for your country's tournament hopes?"
+- "What did the team discuss at half-time?"
+- "How are you preparing for the next match?"
+
+### After a World Cup match
+- "You have just played on the biggest stage in international football. What was the experience like?"
+- "How confident is the squad heading into the next round?"
+- "What does representing your country at this tournament mean to you?"
+
+### After a transfer rumor
+- "There has been speculation about your future. Is there anything you would like to clarify?"
+- "Are you happy with your current situation at the club?"
+
+### After winning a trophy
+- "You have just won a major trophy. What does this achievement mean to you?"
+- "How much did the squad believe in this goal?"
+
+## 44. Interview answer choices
+
+Each question should provide several selectable answers.
+
+For example:
+
+Question: "You scored the winning goal today. How does it feel?"
+
+A. "I'm delighted. The most important thing is that the team won."
+
+B. "I've worked hard for this moment, and I'm happy it paid off."
+
+C. "It was a good goal, but we need to keep improving."
+
+D. "I couldn't have done it without my teammates."
+
+E. Custom answer, if a safe and practical custom-response system is supported.
+
+Answers should represent different communication styles:
+
+- Humble.
+- Confident.
+- Professional.
+- Ambitious.
+- Team-oriented.
+- Honest.
+- Diplomatic.
+
+Do not make one answer universally best.
+
+## 45. Interview consequences
+
+Interview answers may influence:
+
+- Media reputation.
+- Supporter opinion.
+- Manager trust.
+- Teammate relationships.
+- Confidence.
+- Public expectations.
+- Media attention.
+- Future interview opportunities.
+
+Consequences must be contextual and balanced.
+
+Examples:
+
+- A humble answer after a great performance may improve supporter opinion.
+- A team-oriented answer may strengthen teammate relationships.
+- A confident answer may improve public reputation when supported by performance.
+- An unrealistic or arrogant answer may attract criticism.
+- A professional answer may maintain a positive media image.
+- A critical comment about a manager may create tension with the manager.
+- Praising a teammate may strengthen their relationship.
+
+Do not make every answer produce a major consequence.
+
+## 46. Interview quality and player personality
+
+The player's personality should influence available answers and how certain statements are interpreted.
+
+For example:
+
+- A quiet player may receive more reserved dialogue options.
+- An ambitious player may receive more goal-oriented options.
+- A team-oriented player may have more teammate-focused responses.
+- A confident player may receive stronger self-assessment options.
+
+Personality should influence dialogue style without restricting the player's ability to make decisions.
+
+## 47. Interview history
+
+Create an Interview History page containing:
+
+- Date.
+- Match or event.
+- Interview type.
+- Journalist or media outlet.
+- Questions.
+- Selected answers.
+- Consequences.
+- Media reactions.
+
+Past interviews should remain accessible.
+
+## 48. Press conferences
+
+Introduce larger press conferences for major events.
+
+Examples:
+
+- Season opening.
+- Transfer speculation.
+- Important cup matches.
+- International tournaments.
+- World Cup preparation.
+- Trophy celebrations.
+- Contract announcements.
+- Major career milestones.
+
+Press conferences should have several questions and a limited number of responses.
+
+Question topics should depend on recent events.
+
+## 49. Media reactions and news
+
+After important interviews, generate contextual media reactions.
+
+Examples:
+
+- "Young prospect impresses journalists after debut."
+- "Forward credits teammates following important victory."
+- "Manager praises player's professional attitude."
+- "Player's comments create discussion among supporters."
+- "World Cup star discusses team's ambitions."
+
+News must reflect the actual selected answers.
+
+Do not generate reactions that contradict what the player said.
+
+## 50. Interview implementation requirements
+
+The interview engine must:
+
+- Generate questions from actual game data.
+- Avoid repeating identical questions too frequently.
+- Remember previous answers.
+- Track interview frequency.
+- Respect player age and reputation.
+- Use different interview types.
+- Support accepting and declining.
+- Save interview history.
+- Apply contextual consequences.
+- Integrate with the career timeline and news engine.
+
+---
+
+# PART 11 — CLUB CAREER
+
+## 51. Squad system
+
+Each club must have:
+
+- First-team squad.
+- Reserve squad.
+- Youth academy.
+- Starting lineup.
+- Substitute bench.
+- Injured players.
+- Suspended players.
+- Squad roles.
+- Tactical formations.
+
+Managers must make believable selection decisions.
+
+## 52. Squad roles
+
+Track:
+
+- Academy prospect.
+- Youth regular.
+- Fringe player.
+- Rotation player.
+- Substitute.
+- First-team regular.
+- Important player.
+- Star player.
+- Captain.
+
+Roles should change through performances and circumstances.
+
+## 53. Contracts
+
+Support:
+
+- Youth contracts.
+- Professional contracts.
+- Contract duration.
+- Wages.
+- Bonuses.
+- Release clauses.
+- Renewals.
+- Contract negotiations.
+- Expiry.
+
+## 54. Transfers
+
+Include:
+
+- Transfer windows.
+- Fees.
+- Valuations.
+- Wage demands.
+- Agents.
+- Negotiations.
+- Loans.
+- Free agents.
+- Transfer requests.
+- Club interest.
+- AI transfers.
+- Release clauses.
+
+Transfers must reflect club finances, player ability, reputation, squad requirements, and contract status.
+
+## 55. Loans
+
+Include:
+
+- Loan offers.
+- Loan destinations.
+- Playing-time promises.
+- Loan duration.
+- Development opportunities.
+- Recall options.
+
+Loans must not guarantee playing time.
+
+---
+
+# PART 12 — NATIONAL TEAM CAREER
+
+## 56. National teams
+
+Support:
+
+- U15.
+- U16.
+- U17.
+- U18.
+- U19.
+- U20.
+- U21.
+- U23.
+- Senior teams.
+
+Use competition-appropriate eligibility rules.
+
+## 57. National team selection
+
+Selection must depend on:
+
+- Current ability.
+- Form.
+- Club appearances.
+- Fitness.
+- Fatigue.
+- Position requirements.
+- Tactical suitability.
+- Competition level.
+- International experience.
+- Manager preferences.
+
+## 58. International statistics
+
+Track:
+
+- Youth appearances.
+- Senior caps.
+- Goals.
+- Assists.
+- Clean sheets where applicable.
+- Captaincies.
+- Trophies.
+- Tournament appearances.
+- Records.
+
+---
+
+# PART 13 — FIFA WORLD CUP
+
+## 59. World Cup system
+
+Build a fully playable FIFA World Cup.
+
+Use the modern 48-team format by default.
+
+### Tournament format
+
+- 48 national teams.
+- 12 groups of four.
+- Round-robin group stage.
+- Top two from each group qualify.
+- Eight best third-placed teams qualify.
+- Round of 32.
+- Round of 16.
+- Quarter-finals.
+- Semi-finals.
+- Third-place playoff.
+- Final.
+
+Allow historical formats through configuration.
+
+## 60. World Cup qualification
+
+Support regional qualification:
+
+- UEFA.
+- AFC.
+- CAF.
+- CONCACAF.
+- CONMEBOL.
+- OFC.
+
+Include groups, standings, playoffs, and intercontinental playoffs where applicable.
+
+## 61. World Cup features
+
+Include:
+
+- Draw.
+- Pots.
+- Groups.
+- Fixtures.
+- Standings.
+- National squads.
+- Knockout bracket.
+- Match reports.
+- Player statistics.
+- Team statistics.
+- Awards.
+- Tournament history.
+
+## 62. World Cup awards
+
+- Golden Ball.
+- Golden Boot.
+- Golden Glove.
+- Best Young Player.
+- Team of the Tournament.
+
+## 63. World Cup career milestones
+
+- First World Cup call-up.
+- First appearance.
+- First start.
+- First goal.
+- First assist.
+- Knockout appearance.
+- Quarter-final appearance.
+- Semi-final appearance.
+- Final appearance.
+- World Cup winner.
+- World Cup captain.
+- Tournament award.
+
+---
+
+# PART 14 — OTHER INTERNATIONAL COMPETITIONS
+
+## 64. Senior tournaments
+
+- UEFA European Championship.
+- Copa América.
+- AFC Asian Cup.
+- Africa Cup of Nations.
+- CONCACAF Gold Cup.
+- OFC Nations Cup.
+- UEFA Nations League.
+- International friendlies.
+
+## 65. Youth tournaments
+
+- FIFA U20 World Cup.
+- FIFA U17 World Cup.
+- UEFA U21 European Championship.
+- UEFA U19 European Championship.
+- UEFA U17 European Championship.
+- AFC U23 Asian Cup.
+- AFC U20 Asian Cup.
+- AFC U17 Asian Cup.
+- CAF U20 competitions.
+- CAF U17 competitions.
+- CONCACAF U20 competitions.
+- CONCACAF U17 competitions.
+- South American U20 competitions.
+- South American U17 competitions.
+
+---
+
+# PART 15 — PLAYER LIFE AND IMMERSION
+
+## 66. Reputation
+
+Track:
+
+- Local reputation.
+- National reputation.
+- International reputation.
+- Club reputation.
+- Media reputation.
+
+Reputation must grow through real achievements.
+
+## 67. Form and morale
+
+Track:
+
+- Current form.
+- Confidence.
+- Morale.
+- Team morale.
+- Manager confidence.
+- Supporter opinion.
+
+## 68. Injuries
+
+Include:
+
+- Injury severity.
+- Expected recovery.
+- Rehabilitation.
+- Fitness during recovery.
+- Return to training.
+- Return to match sharpness.
+
+Injuries should be occasional and meaningful.
+
+## 69. Media and supporters
+
+Include:
+
+- Post-match interviews.
+- Press conferences.
+- Transfer rumors.
+- Performance reactions.
+- Supporter opinions.
+- Club announcements.
+- National team news.
+
+## 70. Agent and sponsorship
+
+Include:
+
+- Agent recommendations.
+- Contract advice.
+- Transfer opportunities.
+- Sponsorship offers.
+- Reputation-based commercial opportunities.
+
+---
+
+# PART 16 — AWARDS AND ACHIEVEMENTS
+
+## 71. Individual awards
+
+Include:
+
+- Ballon d'Or.
+- FIFA The Best.
+- Golden Boy.
+- European Golden Shoe.
+- Player of the Season.
+- Young Player of the Season.
+- Golden Boot.
+- Assist Leader.
+- Golden Glove.
+- Team of the Season.
+- Player of the Month.
+- Player of the Week.
+- Competition-specific awards.
+
+Awards must use actual statistics, performances, consistency, team achievements, and competition level.
+
+## 72. Career achievements
+
+Track:
+
+- First appearance.
+- First goal.
+- First assist.
+- First professional contract.
+- First senior start.
+- First trophy.
+- First national team call-up.
+- First international cap.
+- First international goal.
+- First World Cup appearance.
+- First league title.
+- First continental trophy.
+- Major individual awards.
+- First post-match interview.
+- First major press conference.
+
+---
+
+# PART 17 — FULL WORLD SIMULATION
+
+## 73. AI player simulation
+
+AI players must:
+
+- Develop.
+- Decline.
+- Transfer.
+- Get injured.
+- Recover.
+- Change positions.
+- Earn national team call-ups.
+- Win trophies.
+- Receive awards.
+- Retire.
+
+Generate new youth players every season.
+
+## 74. AI club simulation
+
+Clubs must:
+
+- Sign players.
+- Sell players.
+- Release players.
+- Promote youth.
+- Change managers.
+- Change tactics.
+- Adjust finances.
+- Compete for trophies.
+- Get promoted or relegated.
+
+## 75. AI manager simulation
+
+Managers have:
+
+- Tactical preferences.
+- Formation preferences.
+- Reputation.
+- Experience.
+- Preferred player types.
+- Squad management tendencies.
+- Career history.
+
+Managers can be hired and dismissed.
+
+## 76. World evolution
+
+Simulate:
+
+- League champions.
+- Cup winners.
+- Continental champions.
+- Relegation.
+- Promotion.
+- Transfers.
+- New wonderkids.
+- Retirements.
+- National team development.
+- World Cup qualification.
+- International rankings.
+
+Do not force the same clubs and national teams to dominate every season.
+
+---
+
+# PART 18 — NEWS AND CAREER HISTORY
+
+## 77. Dynamic news
+
+Generate news from real game events.
+
+Examples:
+
+- Young player promoted.
+- First national team call-up.
+- Club signs a new striker.
+- Manager dismissed.
+- Team wins a cup.
+- Player scores a hat-trick.
+- Club gets relegated.
+- Country qualifies for the World Cup.
+- Player wins an award.
+- Player gives an important interview.
+
+News must reflect the actual event.
+
+## 78. Player career history
+
+Create a career timeline containing:
+
+- Every club.
+- Every season.
+- Appearances.
+- Goals.
+- Assists.
+- Average rating.
+- Trophies.
+- Transfers.
+- Loans.
+- Injuries.
+- International appearances.
+- Awards.
+- Records.
+- Milestones.
+- Important interviews.
+
+## 79. Career statistics
+
+Track:
+
+- Total appearances.
+- Starts.
+- Substitute appearances.
+- Minutes.
+- Goals.
+- Assists.
+- Average rating.
+- Clean sheets where applicable.
+- Yellow cards.
+- Red cards.
+- Trophies.
+- International caps.
+- International goals.
+- International assists.
+- Awards.
+- Club records.
+- National team records.
+
+Separate club, international, youth, and senior statistics.
+
+---
+
+# PART 19 — USER INTERFACE
+
+## 80. Visual direction
+
+Use a premium football management game style.
+
+- Dark navy background.
+- Deep charcoal panels.
+- Green accents.
+- White primary text.
+- Muted secondary text.
+- Subtle gradients.
+- Clean typography.
+- Professional spacing.
+- Modern icons.
+- Smooth transitions.
+- Clear visual hierarchy.
+
+Avoid generic unfinished dashboards.
+
+## 81. Main navigation
+
+Include:
+
+1. Home.
+2. My Player.
+3. Career Status.
+4. Training.
+5. Matchday.
+6. Club.
+7. Squad.
+8. Transfers.
+9. Competitions.
+10. National Team.
+11. World Cup.
+12. World Football.
+13. Tasks.
+14. Relationships.
+15. Media & Interviews.
+16. Statistics.
+17. News.
+18. Career History.
+19. Settings.
+
+## 82. Home dashboard
+
+Display:
+
+- Player portrait.
+- Name.
+- Age.
+- Club.
+- Position.
+- Overall rating.
+- Potential range.
+- Coach Trust.
+- Team Trust.
+- Energy.
+- Fitness.
+- Fatigue.
+- Form.
+- Current objectives.
+- Upcoming fixture.
+- Recent performance.
+- Latest news.
+- Career milestones.
+- Interview notifications.
+
+## 83. Media and Interviews dashboard
+
+Display:
+
+- Pending interview invitations.
+- Recent interviews.
+- Media reputation.
+- Recent press reactions.
+- Interview history.
+- Upcoming press conferences.
+
+Make this interface accessible without forcing the player to open it after every match.
+
+## 84. Match and competition dashboards
+
+Include:
+
+- League tables.
+- Fixtures.
+- Results.
+- Cup brackets.
+- Competition history.
+- Top scorers.
+- Assist leaders.
+- Player awards.
+- International qualification.
+- World Cup standings and brackets.
+
+## 85. Responsive design
+
+Ensure desktop, laptop, tablet, and mobile support.
+
+---
+
+# PART 20 — SAVE SYSTEM
+
+## 86. Multiple careers
+
+Support independent career saves with:
+
+- Different player profiles.
+- Different starting clubs.
+- Different nationalities.
+- Different pathways.
+- Different difficulties.
+- Independent world states.
+
+## 87. Save functionality
+
+Implement:
+
+- Autosave.
+- Manual save.
+- Save slots.
+- Timestamps.
+- Save descriptions.
+- Versioning.
+- JSON export.
+- JSON import.
+- Validation.
+- Recovery where possible.
+
+Save interview history, career history, competition history, and world state.
+
+Never silently overwrite a save.
+
+---
+
+# PART 21 — PERFORMANCE AND CALENDAR
+
+## 88. Simulation performance
+
+Use:
+
+- Detailed simulation for user matches.
+- Efficient background simulation.
+- Event-driven updates.
+- Cached calculations.
+- Lazy rendering.
+- Efficient database lookups.
+- Controlled simulation intervals.
+
+The game must not freeze when advancing days or seasons.
+
+## 89. Football calendar
+
+Support:
+
+- Daily progression.
+- Weekly schedules.
+- Training days.
+- Matchdays.
+- Transfer windows.
+- International breaks.
+- Competition deadlines.
+- Season transitions.
+- Preseason.
+- Offseason.
+
+Show important upcoming events before advancing time.
+
+---
+
+# PART 22 — GAMEPLAY INTEGRITY
+
+## 90. One consistent simulation
+
+All systems must share the same underlying data.
+
+Examples:
+
+- Match appearances update statistics.
+- Goals update club and competition records.
+- Assists update rankings.
+- Results update standings.
+- Cup results determine progression.
+- Training affects attributes and fatigue.
+- Fatigue affects performance.
+- Coach Trust affects selection.
+- Team Trust affects chemistry.
+- Transfers update squads.
+- International appearances update caps.
+- World Cup results update tournament history.
+- Interviews update media history.
+- Interview answers affect reputation and relationships.
+- News reflects actual simulated events.
+- Objectives respond to actual achievements.
+
+## 91. No fake functionality
+
+Never include:
+
+- Buttons that do nothing.
+- Fake transfer offers.
+- Random score changes unrelated to match events.
+- Static league tables.
+- Nonfunctional competition pages.
+- Fake national team call-ups.
+- Placeholder World Cup brackets.
+- Statistics that never update.
+- Fake interview consequences.
+- Interview questions unrelated to actual events.
+- Save buttons that do not save.
+
+Every visible control must work.
+
+---
+
+# PART 23 — TESTING
+
+## 92. New Career testing
+
+Test:
+
+- Starting at age 15.
+- Starting at ages 16–21.
+- Different nationalities.
+- Different positions.
+- Different pathways.
+- All difficulty settings.
+- Multiple saves.
+
+## 93. Youth career testing
+
+Test:
+
+- Academy registration.
+- Youth matches.
+- Training.
+- Development.
+- Promotion.
+- Professional contracts.
+- Academy release.
+- Loans.
+
+## 94. Match engine testing
+
+Test:
+
+- Matches with no goals.
+- Matches with one goal.
+- Matches with multiple goals.
+- Goals without key moments.
+- Assists without key moments.
+- No interactive moments.
+- Multiple interactive moments.
+- Substitutions.
+- Injuries.
+- Extra time.
+- Penalty shootouts.
+- Match statistics and ratings.
+
+## 95. Interview testing
+
+Test:
+
+- Interview invitation after a debut.
+- Interview invitation after a major performance.
+- Interview invitation after a poor performance.
+- Interview invitation after a derby.
+- Interview invitation after an international match.
+- World Cup interview.
+- Accepting an interview.
+- Declining an interview.
+- Different answer styles.
+- Consequences for manager trust.
+- Consequences for teammate relationships.
+- Media reputation changes.
+- Interview history persistence.
+- No repetitive questions.
+- No interviews after every ordinary match.
+- Age-appropriate interview frequency.
+
+## 96. International testing
+
+Test:
+
+- Youth selection.
+- Senior selection.
+- International debut.
+- International goals.
+- World Cup qualification.
+- World Cup groups.
+- Third-place qualification.
+- Knockout progression.
+- Extra time.
+- Penalty shootouts.
+- Awards.
+- Historical records.
+
+## 97. Long-term testing
+
+Test:
+
+- Multiple seasons.
+- Transfers.
+- Promotion.
+- Relegation.
+- AI development.
+- Retirement.
+- Manager changes.
+- International tournaments.
+- Career statistics.
+- Interview history.
+- Saving and loading.
+- JSON export and import.
+- Performance with thousands of players.
+
+---
+
+# PART 24 — DEVELOPMENT ORDER
+
+Build in integrated phases.
+
+**Phase 1: Foundation**
+- Architecture.
+- Database.
+- New Career.
+- Player creation.
+- Save system.
+- Main UI.
+
+**Phase 2: Football World**
+- Countries.
+- Leagues.
+- Clubs.
+- Players.
+- Youth academies.
+- Competitions.
+
+**Phase 3: Career Progression**
+- Training.
+- Development.
+- Coach Trust.
+- Team Trust.
+- Energy.
+- Fitness.
+- Fatigue.
+- Experience.
+- Tasks.
+- Relationships.
+
+**Phase 4: Match Engine**
+- Match simulation.
+- Autonomous goals.
+- Autonomous assists.
+- Hybrid key moments.
+- Commentary.
+- Statistics.
+- Match reports.
+
+**Phase 5: Club Career**
+- Squad management.
+- Contracts.
+- Transfers.
+- Loans.
+- Club competitions.
+
+**Phase 6: Media System**
+- Post-match interviews.
+- Press conferences.
+- Answer choices.
+- Media reputation.
+- Interview history.
+- News integration.
+
+**Phase 7: International Football**
+- National teams.
+- Youth tournaments.
+- Senior tournaments.
+- World Cup qualification.
+- FIFA World Cup.
+
+**Phase 8: World Simulation**
+- AI transfers.
+- Youth generation.
+- Manager changes.
+- Retirement.
+- League evolution.
+
+**Phase 9: Final Polish**
+- UI.
+- Performance.
+- Save validation.
+- Testing.
+- GitHub Pages compatibility.
+- Documentation.
+
+Do not stop after creating a visual prototype.
+
+If development must be split into multiple stages, preserve the existing project and continue building on it.
+
+---
+
+# PART 25 — FINAL DELIVERY
+
+Deliver:
+
+1. Complete source code.
+2. Organized project structure.
+3. All HTML, CSS, and JavaScript files.
+4. Required local assets.
+5. Functional New Career.
+6. Functional match engine.
+7. Functional club career.
+8. Functional transfers.
+9. Functional international career.
+10. Functional World Cup.
+11. Functional competitions.
+12. Functional post-match interviews.
+13. Functional media system.
+14. Functional save/load.
+15. README.
+16. GitHub Pages deployment instructions.
+
+The game must be playable immediately after opening its main HTML file or deploying it to GitHub Pages.
+
+If the complete project is too large for one generation, implement stable phases and continue from the current codebase. Never replace an existing functional project with a smaller prototype.
+
+Do not claim features are finished unless they have actually been implemented and tested.
+
+# FINAL VISION
+
+RISING STAR 2.0 V8 is a complete footballer's life and career simulator.
+
+The player begins at 15.
+
+They might start in a small academy, struggle for opportunities, develop through youth competitions, earn a professional contract, become a first-team regular, transfer to a major club, compete in domestic and continental tournaments, receive national team call-ups, and eventually represent their country at the FIFA World Cup.
+
+After important matches, journalists may invite them to interviews. Their answers can shape their public image, relationships, reputation, and media attention.
+
+They might become a superstar, a reliable professional, a late bloomer, a club legend, or a player whose career never reaches its original potential.
+
+Every career should tell a different story.
+
+**Build a complete, realistic, immersive, highly replayable football career simulator. Make RISING STAR 2.0 V8 feel like a real football world, not a football-themed menu system.**

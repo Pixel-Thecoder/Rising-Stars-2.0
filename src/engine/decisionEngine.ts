@@ -1,0 +1,811 @@
+import {
+  ActiveKeyMoment,
+  Club,
+  DecisionMemoryEntry,
+  DecisionMemoryState,
+  KeyMomentChoice,
+  MatchSummary,
+  Position,
+  SignatureMoveProgress,
+  UserPlayer,
+} from '../types/game';
+import { getContextualSignatureMovesForSituation } from './signatureMovesEngine';
+
+export function createInitialDecisionMemory(): DecisionMemoryState {
+  return {
+    entries: [],
+    tendencies: {
+      riskAppetite: 50,
+      creativity: 50,
+      reliability: 55,
+      professionalism: 60,
+      composureUnderPressure: 55,
+      teamOrientation: 55,
+    },
+    recentMatchActionIds: [],
+    lastTurnaroundNotes: [],
+  };
+}
+
+export function recordDecision(
+  memory: DecisionMemoryState,
+  entry: Omit<DecisionMemoryEntry, 'id'>
+): DecisionMemoryState {
+  const fullEntry: DecisionMemoryEntry = {
+    ...entry,
+    id: `dec_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+  };
+  const nextEntries = [fullEntry, ...memory.entries].slice(0, 120);
+  const t = { ...memory.tendencies };
+  const clamp = (v: number) => Math.max(10, Math.min(98, Math.round(v)));
+
+  switch (entry.toneOrStyle) {
+    case 'Safe':
+      t.reliability = clamp(t.reliability + 2);
+      t.riskAppetite = clamp(t.riskAppetite - 2);
+      t.composureUnderPressure = clamp(t.composureUnderPressure + 1);
+      break;
+    case 'Creative':
+      t.creativity = clamp(t.creativity + 3);
+      t.riskAppetite = clamp(t.riskAppetite + 2);
+      break;
+    case 'Ambitious':
+      t.riskAppetite = clamp(t.riskAppetite + 3);
+      t.composureUnderPressure = clamp(t.composureUnderPressure + 1);
+      break;
+    case 'Team-first':
+      t.teamOrientation = clamp(t.teamOrientation + 3);
+      t.reliability = clamp(t.reliability + 1);
+      break;
+    case 'Professional':
+      t.professionalism = clamp(t.professionalism + 3);
+      t.reliability = clamp(t.reliability + 1);
+      break;
+    case 'Aggressive':
+      t.riskAppetite = clamp(t.riskAppetite + 2);
+      t.reliability = clamp(t.reliability - 1);
+      break;
+    default:
+      t.reliability = clamp(t.reliability + 1);
+      t.composureUnderPressure = clamp(t.composureUnderPressure + 1);
+      break;
+  }
+
+  return {
+    ...memory,
+    entries: nextEntries,
+    tendencies: t,
+  };
+}
+
+export interface DynamicMatchContext {
+  minute: number;
+  userGoalsFor: number;
+  userGoalsAgainst: number;
+  isImportantMatch: boolean;
+  possessionShare: number;
+  oppStrength: number;
+  teamTacticalStyle: Club['manager']['tacticalStyle'];
+  teammateName: string;
+  secondaryTeammateName: string;
+  recentActionIds: string[];
+}
+
+function getAttr(user: UserPlayer, key: string): number {
+  const merged: Record<string, number> = {
+    ...user.attributes.technical,
+    ...user.attributes.physical,
+    ...user.attributes.mental,
+    ...user.attributes.goalkeeper,
+  };
+  return merged[key] ?? user.ovr;
+}
+
+export function generateDynamicMatchKeyMoment(
+  user: UserPlayer,
+  sigMoves: SignatureMoveProgress[],
+  memory: DecisionMemoryState,
+  ctx: DynamicMatchContext,
+  scoreline: string,
+  rng: () => number
+): ActiveKeyMoment {
+  const pos: Position = user.primaryPosition;
+  const isGK = pos === 'GK';
+  const isDefender = ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(pos);
+  const isAttacker = ['ST', 'CF', 'LW', 'RW', 'CAM'].includes(pos);
+  const lead = ctx.userGoalsFor - ctx.userGoalsAgainst;
+  const userName = `${user.firstName} ${user.surname}`;
+
+  // 1. Determine authentic situation type from match clock, score, position & pressure
+  let situationType: ActiveKeyMoment['situationType'] = 'midfield_progression';
+  if (isGK) {
+    situationType = 'goalkeeper_threat';
+  } else if (ctx.minute >= 76 && lead >= 1 && lead <= 2) {
+    situationType = rng() < 0.72 ? 'protect_late_lead' : 'defend_counter';
+  } else if (isDefender) {
+    const r = rng();
+    if (r < 0.52) situationType = 'defend_counter';
+    else if (r < 0.76) situationType = 'surrounded_pressure';
+    else if (r < 0.9) situationType = 'midfield_progression';
+    else situationType = 'set_piece';
+  } else if (isAttacker) {
+    const r = rng();
+    if (r < 0.34) situationType = 'inside_box';
+    else if (r < 0.64) situationType = 'attack_space';
+    else if (r < 0.84) situationType = 'surrounded_pressure';
+    else situationType = 'set_piece';
+  } else {
+    // CM, LM, RM
+    const r = rng();
+    if (r < 0.30) situationType = 'attack_space';
+    else if (r < 0.56) situationType = 'surrounded_pressure';
+    else if (r < 0.78) situationType = 'midfield_progression';
+    else if (r < 0.90) situationType = 'defend_counter';
+    else situationType = 'inside_box';
+  }
+
+  let pitchZone = 'Central Midfield';
+  let pressureLevel: ActiveKeyMoment['pressureLevel'] = 'Moderate';
+  let availableSpace: ActiveKeyMoment['availableSpace'] = 'Balanced';
+  let phase: ActiveKeyMoment['phase'] = 'Midfield';
+  let title = 'Tactical Decision';
+  let situation = '';
+  let candidatePool: KeyMomentChoice[] = [];
+
+  if (situationType === 'goalkeeper_threat') {
+    phase = 'Goalkeeper';
+    pitchZone = 'Own Penalty Area';
+    pressureLevel = 'High';
+    availableSpace = 'Tight';
+    title = 'Crucial Defensive Moment';
+    situation = `Opposition striker breaks clear into the box with ${ctx.teamTacticalStyle === 'High Press' ? 'your high line caught upfield' : 'two defenders scrambling back'}.`;
+    candidatePool = [
+      {
+        id: 'dyn_gk_angle',
+        label: 'Hold stance & close the near-post angle',
+        category: 'Goalkeeper',
+        action: 'Positional stop',
+        description: 'Stay upright cleanly and force the striker to shoot across a narrow target.',
+        primaryAttr: 'positioning',
+        difficultyMod: 4,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'save_hold',
+      },
+      {
+        id: 'dyn_gk_rush',
+        label: 'Sprint off line to smother the touch',
+        category: 'Goalkeeper',
+        action: '1v1 rush challenge',
+        description: 'Aggressive burst out to block the ball before a clean strike.',
+        primaryAttr: 'oneOnOne',
+        difficultyMod: -2,
+        riskLevel: 'High',
+        toneOrStyle: 'Aggressive',
+        outcomeType: 'save_rush',
+      },
+      {
+        id: 'dyn_gk_dive',
+        label: 'React to far-corner strike with full stretch',
+        category: 'Goalkeeper',
+        action: 'Reflex parry',
+        description: 'Read the hip angle and spring toward the far post.',
+        primaryAttr: 'reflexes',
+        difficultyMod: 1,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Balanced',
+        outcomeType: 'save_dive',
+      },
+      {
+        id: 'dyn_gk_claim',
+        label: 'Step out and punch/claim incoming lofted cross',
+        category: 'Goalkeeper',
+        action: 'Aerial claim',
+        description: 'Command your six-yard box cleanly before attackers arrive.',
+        primaryAttr: 'aerialAbility',
+        difficultyMod: 2,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Professional',
+        outcomeType: 'save_hold',
+      },
+    ];
+  } else if (situationType === 'inside_box') {
+    phase = 'Attacking';
+    pitchZone = 'Opposition Penalty Box';
+    pressureLevel = 'High';
+    availableSpace = 'Tight';
+    title = 'Penalty Area Opportunity';
+    situation = `${ctx.teammateName} zips a low pass to your feet 12 yards from goal. Two center-backs are closing in while ${ctx.secondaryTeammateName} makes a back-post run.`;
+    candidatePool = [
+      {
+        id: 'dyn_box_shoot',
+        label: 'Strike early toward the far corner',
+        category: 'Attacking',
+        action: 'Box finish',
+        description: 'Hit it quickly before the center-back closes the shooting lane.',
+        primaryAttr: 'finishing',
+        difficultyMod: -1,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'shoot',
+      },
+      {
+        id: 'dyn_box_angle',
+        label: 'Take a sharp touch across to open the angle',
+        category: 'Attacking',
+        action: 'Angle-creating touch',
+        description: 'Shift the ball half a yard past the marker to earn a cleaner strike.',
+        primaryAttr: 'ballControl',
+        difficultyMod: 1,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Creative',
+        outcomeType: 'dribble',
+      },
+      {
+        id: 'dyn_box_square',
+        label: `Square across goal for ${ctx.secondaryTeammateName}`,
+        category: 'Attacking',
+        action: 'Unselfish square pass',
+        description: 'Draw the keeper and roll a simple tap-in across the six-yard line.',
+        primaryAttr: 'shortPassing',
+        difficultyMod: 4,
+        riskLevel: 'Low',
+        toneOrStyle: 'Team-first',
+        outcomeType: 'through_ball',
+      },
+      {
+        id: 'dyn_box_shield',
+        label: 'Shield the ball & lay back to the edge of the box',
+        category: 'Attacking',
+        action: 'Holdup layoff',
+        description: 'Use body strength to protect possession when no clear shot exists.',
+        primaryAttr: 'strength',
+        difficultyMod: 5,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'pass_safe',
+      },
+    ];
+  } else if (situationType === 'attack_space') {
+    phase = 'Attacking';
+    pitchZone = 'Final Third (Open Pocket)';
+    pressureLevel = 'Moderate';
+    availableSpace = 'Wide Open';
+    title = 'Breaking Ahead Into Space';
+    situation = `Space opens ahead in transition. ${ctx.teammateName} is sprinting off the shoulder of the full-back while the opposition backline retreats.`;
+    candidatePool = [
+      {
+        id: 'dyn_att_carry',
+        label: 'Carry the ball rapidly into open grass',
+        category: 'Attacking',
+        action: 'Progressive drive',
+        description: 'Accelerate toward the box to commit the last defender.',
+        primaryAttr: 'acceleration',
+        difficultyMod: 3,
+        riskLevel: 'Low',
+        toneOrStyle: 'Balanced',
+        outcomeType: 'dribble',
+      },
+      {
+        id: 'dyn_att_through',
+        label: `Thread a killer through ball to ${ctx.teammateName}`,
+        category: 'Attacking',
+        action: 'Incisive through ball',
+        description: 'Weight the pass into the channel behind the back four.',
+        primaryAttr: 'vision',
+        difficultyMod: 1,
+        riskLevel: 'High',
+        toneOrStyle: 'Creative',
+        outcomeType: 'through_ball',
+      },
+      {
+        id: 'dyn_att_switch',
+        label: `Whip an early cross / switch toward ${ctx.secondaryTeammateName}`,
+        category: 'Attacking',
+        action: 'Early switch/cross',
+        description: 'Attack the weak-side full-back before defenders recover shape.',
+        primaryAttr: 'crossing',
+        difficultyMod: 2,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Team-first',
+        outcomeType: 'cross',
+      },
+    ];
+    // Only offer long-range shot when player actually has reasonable shooting attributes & attacking profile
+    if (getAttr(user, 'longShots') >= 55 || isAttacker) {
+      candidatePool.push({
+        id: 'dyn_att_longshot',
+        label: 'Take a clean strike from 24 yards',
+        category: 'Attacking',
+        action: 'Long-range shot',
+        description: 'Test the goalkeeper from range while defenders back off.',
+        primaryAttr: 'longShots',
+        difficultyMod: -4,
+        riskLevel: 'High',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'shoot',
+      });
+    }
+  } else if (situationType === 'surrounded_pressure') {
+    phase = 'Midfield';
+    pitchZone = 'Crowded Central Pocket';
+    pressureLevel = 'High';
+    availableSpace = 'Tight';
+    title = 'Surrounded Under Heavy Press';
+    situation = `Three opponents squeeze the passing lanes around ${userName}. Holding possession without turning it over into a counter is vital.`;
+    candidatePool = [
+      {
+        id: 'dyn_pres_protect',
+        label: 'Shield possession & absorb contact',
+        category: 'Midfield',
+        action: 'Calm ball retention',
+        description: 'Spin away from pressure cleanly and keep control.',
+        primaryAttr: 'composure',
+        difficultyMod: 5,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'pass_safe',
+      },
+      {
+        id: 'dyn_pres_reset',
+        label: 'Play a safe backward reset pass',
+        category: 'Midfield',
+        action: 'Tempo reset pass',
+        description: 'Calm the buildup and shift play back toward your center-backs.',
+        primaryAttr: 'shortPassing',
+        difficultyMod: 7,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'pass_safe',
+      },
+      {
+        id: 'dyn_pres_escape',
+        label: 'Attempt a tight-space spin dribble',
+        category: 'Attacking',
+        action: 'Tight-space escape',
+        description: 'Risk breaking out between two markers to open the midfield.',
+        primaryAttr: 'agility',
+        difficultyMod: -2,
+        riskLevel: 'High',
+        toneOrStyle: 'Creative',
+        outcomeType: 'dribble',
+      },
+      {
+        id: 'dyn_pres_foul',
+        label: 'Invite contact to win a crucial free kick',
+        category: 'Midfield',
+        action: 'Win free kick',
+        description: 'Tuck the ball across the lunging midfielder to earn relief.',
+        primaryAttr: 'balance',
+        difficultyMod: 3,
+        riskLevel: 'Low',
+        toneOrStyle: 'Professional',
+        outcomeType: 'win_foul',
+      },
+    ];
+  } else if (situationType === 'defend_counter') {
+    phase = 'Defensive';
+    pitchZone = 'Defensive Third';
+    pressureLevel = 'High';
+    availableSpace = 'Wide Open';
+    title = 'Defending a Rapid Counterattack';
+    situation = 'Possession broke down upfield and the opponent springs forward at pace with overlapping runners.';
+    candidatePool = [
+      {
+        id: 'dyn_def_track',
+        label: 'Track the diagonal runner inside the channel',
+        category: 'Defensive',
+        action: 'Track deep runner',
+        description: 'Sprint goal-side to deny the killer pass into the box.',
+        primaryAttr: 'sprintSpeed',
+        difficultyMod: 4,
+        riskLevel: 'Low',
+        toneOrStyle: 'Team-first',
+        outcomeType: 'jockey',
+      },
+      {
+        id: 'dyn_def_lane',
+        label: 'Block the central passing lane & delay',
+        category: 'Defensive',
+        action: 'Screen passing lane',
+        description: 'Read the ball carrier’s options and buy teammates time to recover.',
+        primaryAttr: 'interceptions',
+        difficultyMod: 4,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'intercept',
+      },
+      {
+        id: 'dyn_def_tackle',
+        label: 'Step in cleanly for a decisive tackle',
+        category: 'Defensive',
+        action: 'Stepping tackle',
+        description: 'Commit at the right moment as the winger takes a heavy touch.',
+        primaryAttr: 'tackling',
+        difficultyMod: -1,
+        riskLevel: 'High',
+        toneOrStyle: 'Aggressive',
+        outcomeType: 'tackle',
+      },
+      {
+        id: 'dyn_def_shape',
+        label: 'Hold defensive line & force attacker wide',
+        category: 'Defensive',
+        action: 'Compact positional jockey',
+        description: 'Protect central space rather than lunging prematurely.',
+        primaryAttr: 'defensivePositioning',
+        difficultyMod: 6,
+        riskLevel: 'Low',
+        toneOrStyle: 'Professional',
+        outcomeType: 'jockey',
+      },
+    ];
+  } else if (situationType === 'protect_late_lead') {
+    phase = isDefender ? 'Defensive' : 'Midfield';
+    pitchZone = 'Midfield / Flank Channels';
+    pressureLevel = 'Moderate';
+    availableSpace = 'Balanced';
+    title = `Game Management (${ctx.minute}' · Protecting ${ctx.userGoalsFor}-${ctx.userGoalsAgainst} Lead)`;
+    situation = `${ctx.isImportantMatch ? 'Crucial late minutes in a high-stakes match.' : 'Final minutes of regulation.'} Opponents are pushing numbers forward leaving pockets behind.`;
+    candidatePool = [
+      {
+        id: 'dyn_late_keep',
+        label: 'Keep possession cleanly & wind down the clock',
+        category: 'Midfield',
+        action: 'Clock-management retention',
+        description: 'Draw the press into the wide channel and safeguard the ball.',
+        primaryAttr: 'composure',
+        difficultyMod: 6,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'pass_safe',
+      },
+      {
+        id: 'dyn_late_shape',
+        label: 'Tuck inside & reinforce defensive structure',
+        category: 'Defensive',
+        action: 'Compact late block',
+        description: 'Close gaps between midfield and defense to stop late shots.',
+        primaryAttr: 'concentration',
+        difficultyMod: 5,
+        riskLevel: 'Low',
+        toneOrStyle: 'Team-first',
+        outcomeType: 'jockey',
+      },
+      {
+        id: 'dyn_late_counter',
+        label: `Spring rapid counter into space behind for ${ctx.teammateName}`,
+        category: 'Attacking',
+        action: 'Sealing counterattack',
+        description: 'Punish their high defensive line to kill the match off.',
+        primaryAttr: 'vision',
+        difficultyMod: -1,
+        riskLevel: 'High',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'through_ball',
+      },
+    ];
+  } else if (situationType === 'set_piece') {
+    phase = 'SetPiece';
+    pitchZone = isDefender ? 'Own Box (Corner Defense)' : 'Edge of Opposition Box';
+    pressureLevel = 'Moderate';
+    availableSpace = 'Balanced';
+    title = isDefender ? 'Defensive Set-Piece Assignment' : 'Dangerous Attacking Set Piece';
+    situation = isDefender
+      ? 'Opponents crowd the six-yard box ahead of an inswinging corner delivery.'
+      : `Free-kick won 22 yards from goal; ${ctx.teammateName} waits beside the ball.`;
+    candidatePool = isDefender
+      ? [
+          {
+            id: 'dyn_sp_zonal',
+            label: 'Attack the near-post flight in the air',
+            category: 'Defensive',
+            action: 'Aerial clearance',
+            description: 'Rise above traffic to head the delivery clear.',
+            primaryAttr: 'heading',
+            difficultyMod: 3,
+            riskLevel: 'Medium',
+            toneOrStyle: 'Balanced',
+            outcomeType: 'clear',
+          },
+          {
+            id: 'dyn_sp_mark',
+            label: 'Tightly track top aerial threat',
+            category: 'Defensive',
+            action: 'Goal-side marking',
+            description: 'Block their run cleanly without conceding a penalty.',
+            primaryAttr: 'marking',
+            difficultyMod: 5,
+            riskLevel: 'Low',
+            toneOrStyle: 'Professional',
+            outcomeType: 'jockey',
+          },
+        ]
+      : [
+          {
+            id: 'dyn_sp_shoot',
+            label: 'Curl direct effort over the defensive wall',
+            category: 'Attacking',
+            action: 'Direct free kick',
+            description: 'Aim toward the keeper’s top corner.',
+            primaryAttr: 'freeKicks',
+            difficultyMod: -2,
+            riskLevel: 'High',
+            toneOrStyle: 'Ambitious',
+            outcomeType: 'shoot',
+          },
+          {
+            id: 'dyn_sp_deliver',
+            label: `Whip whipped delivery onto ${ctx.teammateName}'s run`,
+            category: 'Attacking',
+            action: 'Set-piece delivery',
+            description: 'Drop the ball between keeper and backline.',
+            primaryAttr: 'crossing',
+            difficultyMod: 3,
+            riskLevel: 'Medium',
+            toneOrStyle: 'Team-first',
+            outcomeType: 'cross',
+          },
+          {
+            id: 'dyn_sp_short',
+            label: 'Play short to work a cleaner shooting angle',
+            category: 'Midfield',
+            action: 'Short set-piece routine',
+            description: 'Draw defenders out and reset tempo.',
+            primaryAttr: 'shortPassing',
+            difficultyMod: 6,
+            riskLevel: 'Low',
+            toneOrStyle: 'Safe',
+            outcomeType: 'pass_safe',
+          },
+        ];
+  } else {
+    // midfield_progression
+    phase = 'Midfield';
+    pitchZone = 'Midfield Half-Space';
+    pressureLevel = 'Moderate';
+    availableSpace = 'Balanced';
+    title = 'Shaping the Buildup';
+    situation = `${ctx.teamTacticalStyle} shape opens options in central midfield. ${ctx.teammateName} checks short while ${ctx.secondaryTeammateName} darts wide.`;
+    candidatePool = [
+      {
+        id: 'dyn_mid_split',
+        label: `Break the midfield line with a forward pass to ${ctx.teammateName}`,
+        category: 'Midfield',
+        action: 'Line-breaking pass',
+        description: 'Punch the ball firmly between two pressing midfielders.',
+        primaryAttr: 'shortPassing',
+        difficultyMod: 2,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Creative',
+        outcomeType: 'through_ball',
+      },
+      {
+        id: 'dyn_mid_switch',
+        label: `Switch diagonally to ${ctx.secondaryTeammateName} on the far touchline`,
+        category: 'Midfield',
+        action: 'Diagonal switch',
+        description: 'Stretch the opposition block from touchline to touchline.',
+        primaryAttr: 'longPassing',
+        difficultyMod: 2,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Team-first',
+        outcomeType: 'cross',
+      },
+      {
+        id: 'dyn_mid_drive',
+        label: 'Carry the ball forward to draw a marker',
+        category: 'Midfield',
+        action: 'Midfield ball carry',
+        description: 'Commit the opposing pivot before releasing.',
+        primaryAttr: 'dribbling',
+        difficultyMod: 1,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'dribble',
+      },
+      {
+        id: 'dyn_mid_recycle',
+        label: 'Circulate safely & keep team rhythm',
+        category: 'Midfield',
+        action: 'Controlled tempo pass',
+        description: 'Avoid forcing a low-percentage pass; keep the ball moving.',
+        primaryAttr: 'decisions',
+        difficultyMod: 7,
+        riskLevel: 'Low',
+        toneOrStyle: 'Safe',
+        outcomeType: 'pass_safe',
+      },
+    ];
+  }
+
+  // 2. Surface up to 1–2 unlocked, situationally-appropriate Signature Moves as optional choices
+  const contextualSigMoves = getContextualSignatureMovesForSituation(user, sigMoves, situationType);
+  for (const { def, progress } of contextualSigMoves.slice(0, 2)) {
+    const category: KeyMomentChoice['category'] =
+      def.category === 'Goalkeeping'
+        ? 'Goalkeeper'
+        : def.category === 'Defending'
+          ? 'Defensive'
+          : def.category === 'Passing & Playmaking' && situationType === 'midfield_progression'
+            ? 'Midfield'
+            : 'Attacking';
+    const outcomeType: KeyMomentChoice['outcomeType'] =
+      def.category === 'Shooting'
+        ? 'shoot'
+        : def.category === 'Dribbling'
+          ? 'dribble'
+          : def.category === 'Passing & Playmaking'
+            ? 'through_ball'
+            : def.category === 'Defending'
+              ? def.statActionKey === 'tackles'
+                ? 'tackle'
+                : 'intercept'
+              : def.category === 'Goalkeeping'
+                ? 'save_dive'
+                : 'dribble';
+
+    candidatePool.unshift({
+      id: `sig_${def.id}`,
+      label: `Signature: ${def.name} (${progress.level})`,
+      category,
+      action: def.name,
+      description: def.description,
+      primaryAttr: def.primaryAttr,
+      difficultyMod: def.difficultyMod,
+      riskLevel: def.difficultyMod <= 0 ? 'High' : 'Medium',
+      toneOrStyle: def.category === 'Defending' ? 'Professional' : 'Creative',
+      signatureMoveId: def.id,
+      signatureMoveName: def.name,
+      outcomeType,
+    });
+  }
+
+  // 3. Avoid repeating identical recent choices (filter recent action IDs when alternatives exist)
+  const recentSet = new Set(ctx.recentActionIds.slice(-4));
+  const freshChoices = candidatePool.filter((c) => !recentSet.has(c.id));
+  const baseChoices = freshChoices.length >= 3 ? freshChoices : candidatePool;
+
+  // Order subtly factoring personality / memory tendencies without hiding genuine tactical options
+  const ordered = [...baseChoices].sort((a, b) => {
+    if (a.signatureMoveId && !b.signatureMoveId) return -1;
+    if (!a.signatureMoveId && b.signatureMoveId) return 1;
+    if (memory.tendencies.riskAppetite >= 62 && a.riskLevel === 'High') return -1;
+    if (memory.tendencies.reliability >= 65 && a.riskLevel === 'Low') return -1;
+    return 0;
+  });
+
+  return {
+    minute: ctx.minute,
+    phase,
+    situationType,
+    pitchZone,
+    pressureLevel,
+    availableSpace,
+    title,
+    situation,
+    turnPrompt: `Your Turn (${userName}, ${pos}) — Select an action and confirm before play resumes.`,
+    scoreline,
+    choices: ordered.slice(0, 4),
+  };
+}
+
+export interface ContextualPromptChoice {
+  id: string;
+  label: string;
+  detail: string;
+  toneOrStyle: DecisionMemoryEntry['toneOrStyle'];
+}
+
+export function getContextualTrainingPrompt(player: UserPlayer): {
+  prompt: string;
+  choices: ContextualPromptChoice[];
+} {
+  if (player.injury) {
+    return {
+      prompt: `Medical Staff Update: Recovering from ${player.injury.name} (${player.injury.daysRemaining}d left). Choose how to approach today's rehab.`,
+      choices: [
+        { id: 'tr_rehab_patient', label: 'Follow strict physio recovery plan', detail: 'Prioritizes full healing and lowers setback risk.', toneOrStyle: 'Professional' },
+        { id: 'tr_rehab_video', label: 'Combine light rehab with tactical video study', detail: 'Builds tactical sharpness while resting muscles.', toneOrStyle: 'Team-first' },
+      ],
+    };
+  }
+  if (player.fatigue >= 68) {
+    return {
+      prompt: `Fitness Coach Alert: Fatigue is elevated (${player.fatigue}/100). Manage workload before matchday.`,
+      choices: [
+        { id: 'tr_manage_light', label: 'Switch to low-impact technical & recovery work', detail: 'Protects matchday energy and lowers injury risk.', toneOrStyle: 'Safe' },
+        { id: 'tr_push_through', label: 'Push through full squad intensity to impress manager', detail: 'Shows grit (+Coach Trust) at higher fatigue cost.', toneOrStyle: 'Ambitious' },
+      ],
+    };
+  }
+  if (player.coachTrust < 50) {
+    return {
+      prompt: 'Assistant Coach Observation: You are pushing for greater selection trust in the squad.',
+      choices: [
+        { id: 'tr_stay_late', label: 'Stay late for position-specific drills', detail: 'Boosts Coach Trust & relevant signature move groundwork.', toneOrStyle: 'Professional' },
+        { id: 'tr_team_rondo', label: 'Join extra small-sided possession rounds', detail: 'Improves Team Trust & passing sharpness.', toneOrStyle: 'Team-first' },
+      ],
+    };
+  }
+  return {
+    prompt: `Training Ground Focus: High readiness (${player.energy}% energy). Tailor today's coach response.`,
+    choices: [
+      { id: 'tr_sharpen_weakness', label: 'Ask coach to target a technical weakness', detail: 'Balanced improvement across fundamentals.', toneOrStyle: 'Professional' },
+      { id: 'tr_flair_lab', label: 'Practice signature flair & high-tempo execution', detail: 'Accelerates progress toward signature abilities.', toneOrStyle: 'Creative' },
+    ],
+  };
+}
+
+export function getContextualManagerTopics(player: UserPlayer, club: Club): {
+  topic: string;
+  label: string;
+  detail: string;
+  toneOrStyle: DecisionMemoryEntry['toneOrStyle'];
+}[] {
+  const topics: {
+    topic: string;
+    label: string;
+    detail: string;
+    toneOrStyle: DecisionMemoryEntry['toneOrStyle'];
+  }[] = [
+    {
+      topic: 'Training',
+      label: 'Request personalized development feedback',
+      detail: `Ask ${club.manager.name} what attributes to prioritize in ${club.manager.formation}.`,
+      toneOrStyle: 'Professional',
+    },
+    {
+      topic: 'Tactical Role',
+      label: 'Clarify tactical expectations',
+      detail: `Discuss how to execute ${club.manager.tacticalStyle} duties effectively.`,
+      toneOrStyle: 'Team-first',
+    },
+  ];
+
+  if (player.coachTrust < 55 || player.squadRole === 'Substitute' || player.squadRole === 'Fringe Player') {
+    topics.push({
+      topic: 'Playing Time',
+      label: 'Make your case for more minutes',
+      detail: 'Demonstrate readiness based on recent form and training effort.',
+      toneOrStyle: 'Ambitious',
+    });
+  } else {
+    topics.push({
+      topic: 'Playing Time',
+      label: 'Discuss leadership & squad responsibility',
+      detail: 'Ask how you can carry more influence inside the matchday XI.',
+      toneOrStyle: 'Team-first',
+    });
+  }
+
+  if (player.age <= 22 && player.squadTier !== 'First Team') {
+    topics.push({
+      topic: 'Loan',
+      label: 'Discuss senior loan pathway',
+      detail: 'Explore temporary senior minutes if first-team space is blocked.',
+      toneOrStyle: 'Balanced',
+    });
+  } else if (player.form < 56 && player.stats.currentSeasonClub.appearances > 0) {
+    topics.push({
+      topic: 'Criticism',
+      label: 'Respond constructively to form dip',
+      detail: 'Take ownership of recent performances and commit to bouncing back.',
+      toneOrStyle: 'Professional',
+    });
+  }
+
+  return topics;
+}
+
+export function buildMatchDecisionNote(
+  memory: DecisionMemoryState,
+  recentMatch: MatchSummary | undefined
+): string | null {
+  if (!recentMatch?.userPerformance) return null;
+  const { riskAppetite, creativity, reliability } = memory.tendencies;
+  if (creativity >= 68) return 'Coaches note your increasingly creative, line-breaking decision making.';
+  if (reliability >= 68) return 'Teammates trust your composed, reliable ball security under pressure.';
+  if (riskAppetite >= 68) return 'Pundits highlight your bold, high-risk attacking instincts.';
+  return null;
+}
