@@ -451,11 +451,56 @@ export function buildUserUpcomingFixtures(
   squadTier: UserPlayer['squadTier'],
   allClubs: Club[],
   fromDate: string,
-  competitions?: GameState['competitions']
+  competitions?: GameState['competitions'],
+  internationalTournaments?: GameState['internationalTournaments'],
+  userCountryId?: string
 ): Fixture[] {
   const clubLeague = leagues.find((l) => l.id === club.leagueId);
   const { youthLeague, youthClubId } = findYouthLeagueAndClub(leagues, club, allClubs, squadTier);
   const clubsById = new Map(allClubs.map((c) => [c.id, c]));
+
+  // Gather unplayed UEFA Nations League / International Tournament fixtures involving the user's nation
+  const intlFixtures: Fixture[] = [];
+  if (internationalTournaments && userCountryId) {
+    for (const t of internationalTournaments) {
+      const nextG = t.groupMatches.find(
+        (m) => !m.played && (!m.date || m.date >= fromDate) && (m.homeId === userCountryId || m.awayId === userCountryId)
+      );
+      if (nextG) {
+        intlFixtures.push({
+          id: nextG.id,
+          competitionId: t.id,
+          competitionName: `${t.name} ${t.editionLabel}`,
+          competitionType: 'International',
+          date: nextG.date || fromDate,
+          homeClubId: nextG.homeId,
+          awayClubId: nextG.awayId,
+          homeName: nextG.homeName,
+          awayName: nextG.awayName,
+          isKnockout: false,
+          played: false,
+        });
+      }
+      const nextK = t.knockoutMatches.find(
+        (m) => !m.played && (!m.date || m.date >= fromDate) && (m.homeId === userCountryId || m.awayId === userCountryId)
+      );
+      if (nextK) {
+        intlFixtures.push({
+          id: nextK.id,
+          competitionId: t.id,
+          competitionName: `${t.name} ${t.editionLabel} (${nextK.stage})`,
+          competitionType: 'International',
+          date: nextK.date || fromDate,
+          homeClubId: nextK.homeId,
+          awayClubId: nextK.awayId,
+          homeName: nextK.homeName,
+          awayName: nextK.awayName,
+          isKnockout: true,
+          played: false,
+        });
+      }
+    }
+  }
 
   // Gather unplayed cup / continental ties involving the user's senior club
   const cupFixtures: Fixture[] = [];
@@ -506,7 +551,7 @@ export function buildUserUpcomingFixtures(
     ? clubLeague.fixtures.filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === club.id || f.awayClubId === club.id)).slice(0, 8)
     : [];
 
-  const merged = [...seniorFixtures, ...cupFixtures].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10);
+  const merged = [...seniorFixtures, ...cupFixtures, ...intlFixtures].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 12);
   if (merged.length > 0) return merged;
 
   // Fallback friendly if offseason
@@ -737,13 +782,19 @@ export function advanceCalendarDays(state: GameState, days: number): { state: Ga
 
   // Refresh user upcoming fixtures
   const club = clubsById.get(state.player.clubId)!;
+  const activeIntlCountryId =
+    state.player.nationalTeamStatus.currentLevel === 'Senior'
+      ? state.countries.find((c) => c.name === state.player.nationality)?.id
+      : undefined;
   state.upcomingFixtures = buildUserUpcomingFixtures(
     state.leagues,
     club,
     state.player.squadTier,
     state.clubs,
     newDate,
-    state.competitions
+    state.competitions,
+    state.internationalTournaments,
+    activeIntlCountryId
   );
   state.updatedAt = new Date().toISOString();
 
@@ -1022,13 +1073,19 @@ export function processMatchCompletion(
   state.currentDate = nextCur.toISOString().slice(0, 10);
   const club = state.clubs.find((c) => c.id === p.clubId)!;
   if (league || club) {
+    const activeIntlCountryId =
+      p.nationalTeamStatus.currentLevel === 'Senior'
+        ? state.countries.find((c) => c.name === p.nationality)?.id
+        : undefined;
     state.upcomingFixtures = buildUserUpcomingFixtures(
       state.leagues,
       club,
       p.squadTier,
       state.clubs,
       state.currentDate,
-      state.competitions
+      state.competitions,
+      state.internationalTournaments,
+      activeIntlCountryId
     );
   }
   const clubsById = new Map(state.clubs.map((c) => [c.id, c]));

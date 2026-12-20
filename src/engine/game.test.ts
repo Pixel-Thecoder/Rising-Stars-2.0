@@ -16,7 +16,7 @@ import {
 } from './careerEngine';
 import { advanceCupRound, canSimulateCupRound, computeLeagueLeaders } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
-import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick } from './matchEngine';
+import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick, formatMatchClock } from './matchEngine';
 import {
   canSimulateWorldCupStage,
   createInitialWorldCup,
@@ -136,19 +136,31 @@ test('Match engine produces autonomous goals/assists from buildup sequences with
   let session = createLiveMatchSession(koFixture, home, away, state.aiPlayers, state.player, 'home', 'Auto', 999);
   session.homeStrength = 75;
   session.awayStrength = 75;
-  // Advance to 90' with tied scoreline
+  // Advance through 90' + stoppage time with tied scoreline -> Extra Time
   session.phase = 'second-half';
   session.minute = 89;
   session.homeGoals = 1;
   session.awayGoals = 1;
-  session = advanceMatchTick(session, state.player);
+  for (let i = 0; i < 15 && session.phase === 'second-half'; i++) {
+    session.homeGoals = 1;
+    session.awayGoals = 1;
+    session = advanceMatchTick(session, state.player);
+  }
   assert.equal(session.wentToExtraTime, true);
 
+  // Advance through 120' + stoppage time with tied scoreline -> Penalties
   session.phase = 'extra-time-2';
   session.minute = 119;
+  session.stoppageAnnounced = false;
+  session.addedTime = 0;
+  session.stoppageTarget = 0;
   session.homeGoals = 1;
   session.awayGoals = 1;
-  session = advanceMatchTick(session, state.player);
+  for (let i = 0; i < 15 && session.phase === 'extra-time-2'; i++) {
+    session.homeGoals = 1;
+    session.awayGoals = 1;
+    session = advanceMatchTick(session, state.player);
+  }
   assert.equal(session.wentToPenalties, true);
   assert.notEqual(session.homePenalties, session.awayPenalties);
 });
@@ -1741,6 +1753,113 @@ test('reconcileTrophiesFromState backfills current-save trophies, ignores pre-se
   club.trophies.push(`${league.name} Champions (2020/2021)`);
   assert.equal(reconcileTrophiesFromState(fresh).length, 0);
   assert.equal(fresh.trophies.length, 5);
+});
+
+test('Matches feature free kick notes, penalties, red cards, bonus/stoppage time, extra time, and Nations League fixtures', () => {
+  assert.equal(formatMatchClock(90, 3), "90+3'");
+  assert.equal(formatMatchClock(45, 0), "45'");
+  assert.equal(formatMatchClock(120, 2), "120+2'");
+
+  const career = createNewCareer({
+    firstName: 'Kylian',
+    surname: 'Drama',
+    nationalityId: 'fra',
+    startingAge: 21,
+    hometown: 'Paris',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 178,
+    weightKg: 73,
+    playingStyle: 'Poacher',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 10,
+    personality: 'Ambitious',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fix = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fix.homeClubId);
+  const away = career.clubs.find((c) => c.id === fix.awayClubId);
+
+  let sawStoppage = false;
+  let sawAddedMinuteEvent = false;
+  let sawFreeKick = false;
+  let sawPenalty = false;
+  let sawRedCard = false;
+  let sawExtraTime = false;
+
+  for (let i = 0; i < 60; i++) {
+    const koFix: Fixture = { ...fix, isKnockout: true };
+    const s = runCompleteAutoMatch(koFix, home, away, career.aiPlayers, career.player, 'home', 12000 + i * 73);
+    if (s.events.some((e) => e.type === 'stoppage_time')) sawStoppage = true;
+    if (s.events.some((e) => (e.addedTime || 0) > 0)) sawAddedMinuteEvent = true;
+    if (s.events.some((e) => e.type === 'free_kick' || e.tag === 'Free Kick')) sawFreeKick = true;
+    if (s.events.some((e) => e.type === 'penalty_awarded' || e.tag === 'Penalty')) sawPenalty = true;
+    if (s.events.some((e) => e.type === 'red') || s.homeStats.redCards > 0 || s.awayStats.redCards > 0) sawRedCard = true;
+    if (s.wentToExtraTime && s.events.some((e) => e.type === 'extratime')) sawExtraTime = true;
+  }
+
+  assert.ok(sawStoppage, 'Expected stoppage time announcements');
+  assert.ok(sawAddedMinuteEvent, 'Expected events occurring in added/bonus time');
+  assert.ok(sawFreeKick, 'Expected free kick notes across simulated matches');
+  assert.ok(sawPenalty, 'Expected penalty events across simulated matches');
+  assert.ok(sawRedCard, 'Expected red card events across simulated matches');
+  assert.ok(sawExtraTime, 'Expected tied knockout ties to play extra time');
+
+  // Interactive penalty key moment resolves with Penalty tag and high realistic conversion
+  let penGoals = 0;
+  let sawPenAwarded = false;
+  for (let i = 0; i < 60; i++) {
+    const sess = createLiveMatchSession(fix, home, away, career.aiPlayers, career.player, 'home', 'Manual', 5500 + i * 19);
+    const resolved = resolveKeyMomentChoice(
+      sess,
+      {
+        id: 'dyn_pen_low',
+        label: 'Slide it low into the bottom corner',
+        category: 'Attacking',
+        action: 'Placed penalty',
+        description: 'Tuck it cleanly inside the post.',
+        primaryAttr: 'penalties',
+        difficultyMod: 16,
+        riskLevel: 'Low',
+        toneOrStyle: 'Professional',
+        outcomeType: 'shoot',
+      },
+      career.player,
+      career.signatureMoves
+    );
+    penGoals += resolved.userPerf.goals;
+    if (resolved.events.some((e) => e.type === 'penalty_awarded' && e.tag === 'Penalty')) sawPenAwarded = true;
+  }
+  assert.ok(sawPenAwarded, 'Expected penalty_awarded event with Penalty tag on interactive penalty');
+  assert.ok(penGoals >= 30, `Expected realistic penalty conversion (>=30/60), got ${penGoals}/60`);
+
+  // UEFA Nations League fixture merges into Senior upcomingFixtures
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const userCountry = career.countries.find((c) => c.name === career.player.nationality)!;
+  const upcomingWithIntl = buildUserUpcomingFixtures(
+    career.leagues,
+    userClub,
+    'First Team',
+    career.clubs,
+    career.currentDate,
+    career.competitions,
+    career.internationalTournaments,
+    userCountry.id
+  );
+  assert.ok(
+    upcomingWithIntl.some((f) => f.competitionType === 'International' && f.competitionName.includes('Nations League')),
+    'Expected UEFA Nations League fixture in Senior player upcoming fixtures'
+  );
 });
 
 

@@ -689,8 +689,53 @@ export function generateDynamicMatchKeyMoment(
     ];
   } else if (situationType === 'set_piece') {
     phase = 'SetPiece';
+    const isPenaltyMoment = rng() < 0.22;
     const isAttackingSetPiece = !isDefender || rng() < 0.72;
-    if (!isAttackingSetPiece) {
+    if (isPenaltyMoment) {
+      pitchZone = 'Opposition Penalty Spot';
+      pressureLevel = 'High';
+      availableSpace = 'Wide Open';
+      title = 'Penalty Kick Awarded!';
+      situation = `${ctx.teammateName} is clipped inside the area and the referee points straight to the spot! Twelve yards out, all eyes are on you.`;
+      candidatePool = [
+        {
+          id: 'dyn_pen_low',
+          label: 'Slide it low into the bottom corner',
+          category: 'Attacking',
+          action: 'Placed penalty',
+          description: 'Stay composed, send the keeper the wrong way, and tuck it inside the post.',
+          primaryAttr: 'penalties',
+          difficultyMod: 16,
+          riskLevel: 'Low',
+          toneOrStyle: 'Professional',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_pen_top',
+          label: 'Hammer an unstoppable strike top-bins',
+          category: 'Attacking',
+          action: 'Power penalty',
+          description: 'Unleash fierce power high into the roof of the net.',
+          primaryAttr: 'shotPower',
+          difficultyMod: 12,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Aggressive',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_pen_panenka',
+          label: 'Cheeky Panenka chip down the middle',
+          category: 'Attacking',
+          action: 'Panenka penalty',
+          description: 'Wait for the keeper to dive and dink it softly down the center.',
+          primaryAttr: 'composure',
+          difficultyMod: 5,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+      ];
+    } else if (!isAttackingSetPiece) {
       pitchZone = 'Own Box (Corner Defense)';
       pressureLevel = 'Moderate';
       availableSpace = 'Balanced';

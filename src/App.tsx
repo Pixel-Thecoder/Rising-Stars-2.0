@@ -441,7 +441,27 @@ export function App() {
           km.awayGoals = summary.awayGoals;
           km.homePens = summary.homePenalties;
           km.awayPens = summary.awayPenalties;
+          km.wentToExtraTime = summary.wentToExtraTime;
           km.winnerId = summary.winnerId;
+          if (km.stage === 'Final' && km.winnerId) {
+            t.phase = 'Completed';
+            t.championId = km.winnerId;
+            t.championName = km.winnerId === km.homeId ? km.homeName : km.awayName;
+            t.runnerUpName = km.winnerId === km.homeId ? km.awayName : km.homeName;
+            const userNat = copy.countries.find((c) => c.name === copy.player.nationality);
+            if (userNat && t.championId === userNat.id) {
+              const tMsg = awardTrophyToUser(copy, {
+                name: t.name,
+                competitionType: 'International',
+                season: t.year,
+                seasonLabel: t.editionLabel,
+                date: copy.currentDate,
+                clubOrNation: userNat.name,
+                wonByUser: true,
+              });
+              if (tMsg) extraMsgs.push(tMsg);
+            }
+          }
           break;
         }
       }
@@ -852,6 +872,17 @@ export function App() {
         <NationalTeamView
           state={gameState}
           onPlayInternationalMatch={(fix) => {
+            if (
+              gameState.player.nationalTeamStatus.currentLevel !== 'Senior' &&
+              gameState.internationalTournaments.some((t) => t.id === fix.competitionId)
+            ) {
+              const copy: GameState = structuredClone(gameState);
+              copy.player.nationalTeamStatus.calledUp = true;
+              copy.player.nationalTeamStatus.currentLevel = 'Senior';
+              setGameState(copy);
+              void persistIfAutosave(copy);
+              pushToasts([`Called up to ${userCountry?.name || copy.player.nationality} Senior Squad for ${fix.competitionName}!`]);
+            }
             setOverrideFixture(fix);
             setActivePage('matchday');
           }}

@@ -59,6 +59,27 @@ export interface LiveMatchSession {
   signatureMoveMatchUses: Record<string, number>;
   seed: number;
   stepCounter: number;
+  addedTime?: number;
+  stoppageTarget?: number;
+  stoppageAnnounced?: boolean;
+  halfStoppages?: number;
+  yellowedActorIds?: string[];
+  sentOffActorIds?: string[];
+}
+
+export function formatMatchClock(minute: number, addedTime?: number): string {
+  return addedTime && addedTime > 0 ? `${minute}+${addedTime}'` : `${minute}'`;
+}
+
+function computeStoppageMinutes(
+  phase: LiveMatchSession['phase'],
+  halfStoppages: number,
+  rng: () => number
+): number {
+  const extra = Math.floor(halfStoppages / 2);
+  if (phase === 'first-half') return Math.max(1, Math.min(5, 1 + extra + Math.floor(rng() * 2)));
+  if (phase === 'second-half') return Math.max(2, Math.min(7, 2 + extra + Math.floor(rng() * 3)));
+  return Math.max(1, Math.min(3, 1 + Math.floor(rng() * 2)));
 }
 
 function emptyTeamStats(): MatchTeamStats {
@@ -239,6 +260,12 @@ export function createLiveMatchSession(
     signatureMoveMatchUses: {},
     seed,
     stepCounter: 1,
+    addedTime: 0,
+    stoppageTarget: 0,
+    stoppageAnnounced: false,
+    halfStoppages: 0,
+    yellowedActorIds: [],
+    sentOffActorIds: [],
   };
 }
 
@@ -499,6 +526,7 @@ export function resolveKeyMomentChoice(
   if (outcomeType === 'shoot') {
     session.userPerf.shots += 1;
     teamStats.shots += 1;
+    const isPenalty = choice.id.startsWith('dyn_pen_');
     const isHeader = choice.primaryAttr === 'heading';
     const isDribbleShoot =
       choice.id.includes('drib_shoot') ||
@@ -508,12 +536,36 @@ export function resolveKeyMomentChoice(
     const isChip = choice.id.includes('chip') || choice.action.toLowerCase().includes('chip');
     const isVolley = choice.primaryAttr === 'volleys' || choice.action.toLowerCase().includes('volley');
     const isOutside = choice.id.includes('outside') || choice.action.toLowerCase().includes('outside');
-    const isSoloGoal = isDribbleShoot || isFreeKick;
+    const isSoloGoal = isDribbleShoot || isFreeKick || isPenalty;
+    const added = session.addedTime && session.addedTime > 0 ? session.addedTime : undefined;
+    const evTag = isPenalty ? 'Penalty' as const : isFreeKick ? 'Free Kick' as const : undefined;
 
-    if (succeeded && roll < successThreshold * (choice.signatureMoveId ? 0.72 : 0.65)) {
+    if (isPenalty) {
+      session.halfStoppages = (session.halfStoppages || 0) + 1;
+      session.events.push({
+        minute: session.minute,
+        addedTime: added,
+        team: uTeam,
+        type: 'penalty_awarded',
+        actorId: user.id,
+        actorName: userName,
+        tag: 'Penalty',
+        isUserInvolved: true,
+        text: `PENALTY! ${userName} steps up to the spot from 12 yards facing ${oppKeeper.name}.`,
+      });
+    }
+
+    const goalRollCap = isPenalty
+      ? (choice.id === 'dyn_pen_panenka' ? 0.86 : 0.94)
+      : choice.signatureMoveId
+        ? 0.72
+        : 0.65;
+
+    if (succeeded && roll < successThreshold * goalRollCap) {
       session.userPerf.shotsOnTarget += 1;
       teamStats.shotsOnTarget += 1;
       session.userPerf.goals += 1;
+      session.halfStoppages = (session.halfStoppages || 0) + 1;
       if (isDribbleShoot) {
         session.userPerf.dribblesCompleted = (session.userPerf.dribblesCompleted || 0) + 1;
       }
@@ -521,34 +573,42 @@ export function resolveKeyMomentChoice(
       else session.awayGoals += 1;
       session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.05).toFixed(1)));
 
-      const goalText = choice.signatureMoveName
-        ? `GOAL! ${userName} unleashes ${choice.signatureMoveName} past ${oppKeeper.name} off ${teammate.name}'s service!`
-        : isHeader
-          ? isFullBackPosition(user.primaryPosition)
-            ? `GOAL! Back-post header! Full-back ${userName} surges into the area and nods ${teammate.name}'s cross past ${oppKeeper.name}!`
-            : `GOAL! Towering header by ${userName} off ${teammate.name}'s delivery beats ${oppKeeper.name}!`
-          : isDribbleShoot
-            ? isBackLinePosition(user.primaryPosition)
-              ? `WHAT A SOLO GOAL! Defender ${userName} dribbles forward past the press and buries a clinical finish beyond ${oppKeeper.name}!`
-              : `SOLO BEAUTY! ${userName} dribbles past his marker, opens the angle, and curls home past ${oppKeeper.name}!`
-            : isChip
-              ? `GOAL! Audacious chip! ${userName} scoops the ball delicately over the rushing ${oppKeeper.name}!`
-              : isVolley
-                ? `GOAL! Sensational volley! ${userName} meets the ball sweetly mid-air and smashes it past ${oppKeeper.name}!`
-                : isOutside
-                  ? `GOAL! Outside-of-the-boot magic! ${userName} wraps wild trivela curl beyond ${oppKeeper.name}!`
-                  : isFreeKick
-                    ? `GOAL! Whipped straight over the wall! ${userName} bends a magnificent free kick into the top corner!`
-                    : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`;
+      const goalText = isPenalty
+        ? choice.id === 'dyn_pen_panenka'
+          ? `GOAL! AUDACIOUS PANENKA! ${userName} delicately chips it down the center as ${oppKeeper.name} dives early!`
+          : choice.id === 'dyn_pen_top'
+            ? `GOAL! UNSTOPPABLE! ${userName} blasts the penalty straight into the top corner past ${oppKeeper.name}!`
+            : `GOAL! Cool as ice! ${userName} sends ${oppKeeper.name} the wrong way and tucks the penalty inside the bottom corner!`
+        : choice.signatureMoveName
+          ? `GOAL! ${userName} unleashes ${choice.signatureMoveName} past ${oppKeeper.name} off ${teammate.name}'s service!`
+          : isHeader
+            ? isFullBackPosition(user.primaryPosition)
+              ? `GOAL! Back-post header! Full-back ${userName} surges into the area and nods ${teammate.name}'s cross past ${oppKeeper.name}!`
+              : `GOAL! Towering header by ${userName} off ${teammate.name}'s delivery beats ${oppKeeper.name}!`
+            : isDribbleShoot
+              ? isBackLinePosition(user.primaryPosition)
+                ? `WHAT A SOLO GOAL! Defender ${userName} dribbles forward past the press and buries a clinical finish beyond ${oppKeeper.name}!`
+                : `SOLO BEAUTY! ${userName} dribbles past his marker, opens the angle, and curls home past ${oppKeeper.name}!`
+              : isChip
+                ? `GOAL! Audacious chip! ${userName} scoops the ball delicately over the rushing ${oppKeeper.name}!`
+                : isVolley
+                  ? `GOAL! Sensational volley! ${userName} meets the ball sweetly mid-air and smashes it past ${oppKeeper.name}!`
+                  : isOutside
+                    ? `GOAL! Outside-of-the-boot magic! ${userName} wraps wild trivela curl beyond ${oppKeeper.name}!`
+                    : isFreeKick
+                      ? `GOAL! FREE KICK! Whipped straight over the wall! ${userName} bends a magnificent strike into the top corner!`
+                      : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`;
 
       session.events.push({
         minute: session.minute,
+        addedTime: added,
         team: uTeam,
         type: 'goal',
         actorId: user.id,
         actorName: userName,
         assistId: isSoloGoal ? undefined : teammate.id,
         assistName: isSoloGoal ? undefined : teammate.name,
+        tag: evTag,
         isUserInvolved: true,
         text: goalText,
       });
@@ -560,32 +620,44 @@ export function resolveKeyMomentChoice(
       if (isDribbleShoot) {
         session.userPerf.dribblesCompleted = (session.userPerf.dribblesCompleted || 0) + 1;
       }
-      session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.25).toFixed(1)));
+      session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + (isPenalty ? -0.35 : 0.25)).toFixed(1)));
       session.events.push({
         minute: session.minute,
+        addedTime: added,
         team: uTeam,
         type: 'save',
         actorId: user.id,
         actorName: userName,
+        tag: evTag,
         isUserInvolved: true,
-        text: isDribbleShoot
-          ? `${userName} dribbles brilliantly into space and fires on goal, forcing a flying save from ${oppKeeper.name}!`
-          : isHeader
-            ? `${userName} rises for a firm header, tipped behind superbly by ${oppKeeper.name} for a corner!`
-            : `${userName} attempts ${choice.action.toLowerCase()}, forcing a sharp save from ${oppKeeper.name} for a corner!`,
+        text: isPenalty
+          ? `PENALTY SAVED! ${oppKeeper.name} guesses correctly and palms away ${userName}'s spot-kick!`
+          : isDribbleShoot
+            ? `${userName} dribbles brilliantly into space and fires on goal, forcing a flying save from ${oppKeeper.name}!`
+            : isHeader
+              ? `${userName} rises for a firm header, tipped behind superbly by ${oppKeeper.name} for a corner!`
+              : isFreeKick
+                ? `FREE KICK SAVED! ${userName} gets it over the wall, but ${oppKeeper.name} dives at full stretch to tip it away!`
+                : `${userName} attempts ${choice.action.toLowerCase()}, forcing a sharp save from ${oppKeeper.name} for a corner!`,
       });
     } else {
-      session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.14).toFixed(1)));
+      session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - (isPenalty ? 0.55 : 0.14)).toFixed(1)));
       session.events.push({
         minute: session.minute,
+        addedTime: added,
         team: uTeam,
         type: 'miss',
         actorId: user.id,
         actorName: userName,
+        tag: evTag,
         isUserInvolved: true,
-        text: isHeader
-          ? `${userName} powers a header toward the far post, just whistling over the crossbar.`
-          : `${userName} tries ${choice.action.toLowerCase()} under tight pressure and drags the effort wide.`,
+        text: isPenalty
+          ? `PENALTY MISSED! ${userName} drags the spot-kick wide past the upright — agonizing miss!`
+          : isFreeKick
+            ? `FREE KICK! ${userName} bends it inches over the crossbar — the keeper was beaten!`
+            : isHeader
+              ? `${userName} powers a header toward the far post, just whistling over the crossbar.`
+              : `${userName} tries ${choice.action.toLowerCase()} under tight pressure and drags the effort wide.`,
       });
     }
   } else if (outcomeType === 'through_ball' || outcomeType === 'cross') {
@@ -797,16 +869,40 @@ export function resolveKeyMomentChoice(
         });
       } else {
         teamStats.fouls += 1;
-        session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.16).toFixed(1)));
-        session.events.push({
-          minute: session.minute,
-          team: oppTeam,
-          type: 'foul',
-          actorId: user.id,
-          actorName: userName,
-          isUserInvolved: true,
-          text: `${userName} mistimes the ${choice.action.toLowerCase()} and concedes a free kick in a dangerous area.`,
-        });
+        const added = session.addedTime && session.addedTime > 0 ? session.addedTime : undefined;
+        session.halfStoppages = (session.halfStoppages || 0) + 1;
+        if (outcomeType === 'tackle' && session.userPerf.yellowCard && !session.userPerf.redCard && rng() < 0.14) {
+          teamStats.redCards += 1;
+          session.userPerf.redCard = true;
+          session.sentOffActorIds = [...(session.sentOffActorIds || []), user.id];
+          if (uTeam === 'home') session.homeStrength = Math.max(40, session.homeStrength - 5);
+          else session.awayStrength = Math.max(40, session.awayStrength - 5);
+          session.userPerf.rating = Math.max(3.0, Number((session.userPerf.rating - 1.2).toFixed(1)));
+          session.events.push({
+            minute: session.minute,
+            addedTime: added,
+            team: oppTeam,
+            type: 'red',
+            actorId: user.id,
+            actorName: userName,
+            tag: 'Second Yellow',
+            isUserInvolved: true,
+            text: `RED CARD! Second yellow shown to ${userName} after another reckless lunge — sent off!`,
+          });
+        } else {
+          session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.16).toFixed(1)));
+          session.events.push({
+            minute: session.minute,
+            addedTime: added,
+            team: oppTeam,
+            type: 'free_kick',
+            actorId: user.id,
+            actorName: userName,
+            tag: 'Free Kick',
+            isUserInvolved: true,
+            text: `FREE KICK: ${userName} mistimes the ${choice.action.toLowerCase()} and concedes a free kick in a dangerous area.`,
+          });
+        }
       }
     }
   } else {
@@ -863,61 +959,154 @@ export function advanceMatchTick(
   if (session.phase === 'pre-match') {
     session.phase = 'first-half';
     session.minute = 1;
+    session.addedTime = 0;
+    session.stoppageTarget = 0;
+    session.stoppageAnnounced = false;
+    session.halfStoppages = 0;
   } else if (session.phase === 'halftime') {
     session.phase = 'second-half';
     session.minute = 46;
+    session.addedTime = 0;
+    session.stoppageTarget = 0;
+    session.stoppageAnnounced = false;
+    session.halfStoppages = 0;
     session.events.push({ minute: 46, team: 'home', type: 'kickoff', text: 'Second half is underway!' });
+  } else if (session.stoppageAnnounced) {
+    session.addedTime = (session.addedTime || 0) + 1;
   } else {
     session.minute += 3;
   }
 
-  if (session.phase === 'first-half' && session.minute > 45) {
+  // Bonus / Stoppage time handling for 1H (45'), 2H (90'), ET1 (105'), and ET2 (120')
+  if (session.phase === 'first-half' && session.minute >= 45) {
     session.minute = 45;
-    session.phase = 'halftime';
-    session.events.push({
-      minute: 45,
-      team: 'home',
-      type: 'halftime',
-      text: `Half-Time: ${session.fixture.homeName} ${session.homeGoals} - ${session.awayGoals} ${session.fixture.awayName}.`,
-    });
-    return { ...session };
-  }
-
-  if (session.phase === 'second-half' && session.minute > 90) {
-    if (session.fixture.isKnockout && session.homeGoals === session.awayGoals) {
-      session.phase = 'extra-time-1';
-      session.wentToExtraTime = true;
-      session.minute = 91;
+    if (!session.stoppageAnnounced) {
+      const target = computeStoppageMinutes('first-half', session.halfStoppages || 0, rng);
+      session.stoppageTarget = target;
+      session.stoppageAnnounced = true;
+      session.addedTime = 1;
       session.events.push({
-        minute: 91,
+        minute: 45,
+        addedTime: 0,
         team: 'home',
-        type: 'extratime',
-        text: 'Level after 90 minutes! Knockout tie heads into Extra Time.',
+        type: 'stoppage_time',
+        tag: 'Stoppage Time',
+        text: `Fourth official indicates ${target} minute${target === 1 ? '' : 's'} of stoppage time.`,
       });
-    } else {
-      session.minute = 90;
-      finalizeMatchSession(session);
+    } else if ((session.addedTime || 0) > (session.stoppageTarget || 0)) {
+      session.phase = 'halftime';
+      session.addedTime = 0;
+      session.stoppageTarget = 0;
+      session.stoppageAnnounced = false;
+      session.events.push({
+        minute: 45,
+        team: 'home',
+        type: 'halftime',
+        text: `Half-Time: ${session.fixture.homeName} ${session.homeGoals} - ${session.awayGoals} ${session.fixture.awayName}.`,
+      });
       return { ...session };
     }
   }
 
-  if (session.phase === 'extra-time-1' && session.minute > 105) {
-    session.phase = 'extra-time-2';
-    session.minute = 106;
-    session.events.push({ minute: 106, team: 'home', type: 'extratime', text: 'Second period of Extra Time begins.' });
+  if (session.phase === 'second-half' && session.minute >= 90) {
+    session.minute = 90;
+    if (!session.stoppageAnnounced) {
+      const target = computeStoppageMinutes('second-half', session.halfStoppages || 0, rng);
+      session.stoppageTarget = target;
+      session.stoppageAnnounced = true;
+      session.addedTime = 1;
+      session.events.push({
+        minute: 90,
+        addedTime: 0,
+        team: 'home',
+        type: 'stoppage_time',
+        tag: 'Stoppage Time',
+        text: `Fourth official indicates ${target} minute${target === 1 ? '' : 's'} of stoppage time!`,
+      });
+    } else if ((session.addedTime || 0) > (session.stoppageTarget || 0)) {
+      session.addedTime = 0;
+      session.stoppageTarget = 0;
+      session.stoppageAnnounced = false;
+      session.halfStoppages = 0;
+      if (session.fixture.isKnockout && session.homeGoals === session.awayGoals) {
+        session.phase = 'extra-time-1';
+        session.wentToExtraTime = true;
+        session.minute = 91;
+        session.events.push({
+          minute: 91,
+          team: 'home',
+          type: 'extratime',
+          tag: 'Extra Time',
+          text: 'Level after 90 minutes! Knockout tie heads into Extra Time (30 more minutes).',
+        });
+      } else {
+        finalizeMatchSession(session);
+        return { ...session };
+      }
+    }
   }
 
-  if (session.phase === 'extra-time-2' && session.minute > 120) {
-    if (session.homeGoals === session.awayGoals) {
-      session.phase = 'penalties';
-      session.wentToPenalties = true;
-      resolvePenaltyShootout(session, rng);
-      finalizeMatchSession(session);
-      return { ...session };
-    } else {
-      session.minute = 120;
-      finalizeMatchSession(session);
-      return { ...session };
+  if (session.phase === 'extra-time-1' && session.minute >= 105) {
+    session.minute = 105;
+    if (!session.stoppageAnnounced) {
+      const target = computeStoppageMinutes('extra-time-1', session.halfStoppages || 0, rng);
+      session.stoppageTarget = target;
+      session.stoppageAnnounced = true;
+      session.addedTime = 1;
+      session.events.push({
+        minute: 105,
+        addedTime: 0,
+        team: 'home',
+        type: 'stoppage_time',
+        tag: 'Stoppage Time',
+        text: `${target} minute${target === 1 ? '' : 's'} added at the end of Extra-Time first half.`,
+      });
+    } else if ((session.addedTime || 0) > (session.stoppageTarget || 0)) {
+      session.phase = 'extra-time-2';
+      session.minute = 106;
+      session.addedTime = 0;
+      session.stoppageTarget = 0;
+      session.stoppageAnnounced = false;
+      session.halfStoppages = 0;
+      session.events.push({
+        minute: 106,
+        team: 'home',
+        type: 'extratime',
+        tag: 'Extra Time',
+        text: 'Extra-Time Half-Time is over — final 15 minutes begin!',
+      });
+    }
+  }
+
+  if (session.phase === 'extra-time-2' && session.minute >= 120) {
+    session.minute = 120;
+    if (!session.stoppageAnnounced) {
+      const target = computeStoppageMinutes('extra-time-2', session.halfStoppages || 0, rng);
+      session.stoppageTarget = target;
+      session.stoppageAnnounced = true;
+      session.addedTime = 1;
+      session.events.push({
+        minute: 120,
+        addedTime: 0,
+        team: 'home',
+        type: 'stoppage_time',
+        tag: 'Stoppage Time',
+        text: `${target} minute${target === 1 ? '' : 's'} of bonus time left before penalties!`,
+      });
+    } else if ((session.addedTime || 0) > (session.stoppageTarget || 0)) {
+      session.addedTime = 0;
+      session.stoppageTarget = 0;
+      session.stoppageAnnounced = false;
+      if (session.homeGoals === session.awayGoals) {
+        session.phase = 'penalties';
+        session.wentToPenalties = true;
+        resolvePenaltyShootout(session, rng);
+        finalizeMatchSession(session);
+        return { ...session };
+      } else {
+        finalizeMatchSession(session);
+        return { ...session };
+      }
     }
   }
 
@@ -950,8 +1139,9 @@ export function advanceMatchTick(
   }
 
   const userActive = isUserOnPitch(session);
-  if (userActive) {
-    session.userPerf.minutesPlayed += 3;
+  if (userActive && !session.stoppageAnnounced) {
+    const maxMin = session.wentToExtraTime ? 120 : 90;
+    session.userPerf.minutesPlayed = Math.min(maxMin, session.userPerf.minutesPlayed + 3);
   }
 
   const totalStr = session.homeStrength + session.awayStrength;
@@ -1034,24 +1224,119 @@ export function advanceMatchTick(
   const attStrength = attackingSide === 'home' ? session.homeStrength : session.awayStrength;
   const defStrength = defendingSide === 'home' ? session.homeStrength : session.awayStrength;
 
+  const evAdded = session.addedTime && session.addedTime > 0 ? session.addedTime : undefined;
+  const sentOffSet = new Set(session.sentOffActorIds || []);
+  const activeAttLineup = attLineup.filter((p) => !sentOffSet.has(p.id));
+  const activeDefLineup = defLineup.filter((p) => !sentOffSet.has(p.id));
+  const safeAttLineup = activeAttLineup.length > 0 ? activeAttLineup : attLineup;
+  const safeDefLineup = activeDefLineup.length > 0 ? activeDefLineup : defLineup;
+
   const eventRoll = rng();
-  if (eventRoll < 0.48) {
-    const creator = pickLineupActor(attLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB', 'CB'], rng);
+  if (eventRoll < 0.016 && session.minute >= 8) {
+    // Penalty kick sequence
+    const fouledAttacker = pickLineupActor(safeAttLineup, ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM', 'LB', 'RB'], rng);
+    const offender = pickLineupActor(safeDefLineup, ['CB', 'LB', 'RB', 'CDM', 'GK'], rng);
+    const taker = pickLineupActor(safeAttLineup, ['ST', 'CF', 'CAM', 'LW', 'RW', 'CM'], rng);
+    const keeper = pickGoalkeeper(safeDefLineup);
+    defStats.fouls += 1;
+    attStats.shots += 1;
+    session.halfStoppages = (session.halfStoppages || 0) + 1;
+
+    session.events.push({
+      minute: session.minute,
+      addedTime: evAdded,
+      team: attackingSide,
+      type: 'penalty_awarded',
+      actorId: fouledAttacker.id,
+      actorName: fouledAttacker.name,
+      tag: 'Penalty',
+      isUserInvolved: fouledAttacker.isUser || offender.isUser || taker.isUser || keeper.isUser,
+      text: `PENALTY! ${offender.name} clips ${fouledAttacker.name} inside the box — the referee points straight to the spot!`,
+    });
+
+    const penRoll = rng();
+    if (penRoll < 0.76) {
+      attStats.shotsOnTarget += 1;
+      if (attackingSide === 'home') session.homeGoals += 1;
+      else session.awayGoals += 1;
+      if (taker.isUser) {
+        session.userPerf.shots += 1;
+        session.userPerf.shotsOnTarget += 1;
+        session.userPerf.goals += 1;
+        session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.95).toFixed(1)));
+      }
+      if (keeper.isUser) {
+        session.userPerf.rating = Math.max(4.5, Number((session.userPerf.rating - 0.25).toFixed(1)));
+      }
+      session.events.push({
+        minute: session.minute,
+        addedTime: evAdded,
+        team: attackingSide,
+        type: 'goal',
+        actorId: taker.id,
+        actorName: taker.name,
+        tag: 'Penalty',
+        isUserInvolved: taker.isUser || keeper.isUser,
+        text: `GOAL! (Pen) ${taker.name} sends ${keeper.name} the wrong way and buries the penalty kick!`,
+      });
+    } else if (penRoll < 0.91) {
+      attStats.shotsOnTarget += 1;
+      defStats.saves += 1;
+      if (taker.isUser) {
+        session.userPerf.shots += 1;
+        session.userPerf.shotsOnTarget += 1;
+        session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.35).toFixed(1)));
+      }
+      if (keeper.isUser) {
+        session.userPerf.saves += 1;
+        session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.9).toFixed(1)));
+      }
+      session.events.push({
+        minute: session.minute,
+        addedTime: evAdded,
+        team: defendingSide,
+        type: 'save',
+        actorId: keeper.id,
+        actorName: keeper.name,
+        tag: 'Penalty',
+        isUserInvolved: taker.isUser || keeper.isUser,
+        text: `PENALTY SAVED! ${keeper.name} guesses brilliantly and denies ${taker.name} from the spot!`,
+      });
+    } else {
+      if (taker.isUser) {
+        session.userPerf.shots += 1;
+        session.userPerf.rating = Math.max(4.0, Number((session.userPerf.rating - 0.5).toFixed(1)));
+      }
+      session.events.push({
+        minute: session.minute,
+        addedTime: evAdded,
+        team: attackingSide,
+        type: 'miss',
+        actorId: taker.id,
+        actorName: taker.name,
+        tag: 'Penalty',
+        isUserInvolved: taker.isUser,
+        text: `PENALTY MISSED! ${taker.name} lashes the spot-kick over the crossbar!`,
+      });
+    }
+  } else if (eventRoll < 0.39) {
+    const creator = pickLineupActor(safeAttLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB', 'CB'], rng);
     const finisherPool: Position[] =
       rng() < 0.24
         ? ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM']
         : ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM'];
-    const finisher = pickLineupActor(attLineup.filter((p) => p.id !== creator.id), finisherPool, rng);
-    const keeper = pickGoalkeeper(defLineup);
+    const finisher = pickLineupActor(safeAttLineup.filter((p) => p.id !== creator.id), finisherPool, rng);
+    const keeper = pickGoalkeeper(safeDefLineup);
 
     attStats.shots += 1;
     const strengthEdge = Math.max(-18, Math.min(18, attStrength - defStrength));
-    const onTargetChance = Math.max(0.34, Math.min(0.58, 0.45 + strengthEdge * 0.005));
-    const goalChance = Math.max(0.16, Math.min(0.28, 0.21 + strengthEdge * 0.003));
+    const onTargetChance = Math.max(0.34, Math.min(0.56, 0.43 + strengthEdge * 0.005));
+    const goalChance = Math.max(0.14, Math.min(0.25, 0.18 + strengthEdge * 0.003));
     const onTargetRoll = rng();
 
     if (onTargetRoll < goalChance) {
       attStats.shotsOnTarget += 1;
+      session.halfStoppages = (session.halfStoppages || 0) + 1;
       if (attackingSide === 'home') session.homeGoals += 1;
       else session.awayGoals += 1;
 
@@ -1075,6 +1360,7 @@ export function advanceMatchTick(
 
       session.events.push({
         minute: session.minute,
+        addedTime: evAdded,
         team: attackingSide,
         type: 'goal',
         actorId: finisher.id,
@@ -1099,6 +1385,7 @@ export function advanceMatchTick(
       }
       session.events.push({
         minute: session.minute,
+        addedTime: evAdded,
         team: attackingSide,
         type: 'save',
         actorId: finisher.id,
@@ -1112,6 +1399,7 @@ export function advanceMatchTick(
       }
       session.events.push({
         minute: session.minute,
+        addedTime: evAdded,
         team: attackingSide,
         type: 'miss',
         actorId: finisher.id,
@@ -1121,7 +1409,7 @@ export function advanceMatchTick(
       });
     }
   } else if (eventRoll < 0.68) {
-    const defender = pickLineupActor(defLineup, ['CB', 'LB', 'RB', 'CDM', 'CM'], rng);
+    const defender = pickLineupActor(safeDefLineup, ['CB', 'LB', 'RB', 'CDM', 'CM'], rng);
     if (rng() < 0.55) {
       defStats.tackles += 1;
       if (defender.isUser) {
@@ -1130,6 +1418,7 @@ export function advanceMatchTick(
       }
       session.events.push({
         minute: session.minute,
+        addedTime: evAdded,
         team: defendingSide,
         type: 'tackle',
         actorId: defender.id,
@@ -1144,24 +1433,143 @@ export function advanceMatchTick(
         session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.18).toFixed(1)));
       }
     }
-  } else if (eventRoll < 0.78) {
-    const offender = pickLineupActor(defLineup, ['CB', 'CDM', 'LB', 'RB', 'CM'], rng);
+  } else if (eventRoll < 0.85) {
+    const offender = pickLineupActor(safeDefLineup, ['CB', 'CDM', 'LB', 'RB', 'CM'], rng);
+    const fkTaker = pickLineupActor(safeAttLineup, ['CAM', 'CM', 'LW', 'RW', 'ST', 'LB', 'RB'], rng);
+    const keeper = pickGoalkeeper(safeDefLineup);
     defStats.fouls += 1;
-    if (rng() < 0.22) {
-      defStats.yellowCards += 1;
+    const cardRoll = rng();
+    const alreadyYellow = (session.yellowedActorIds || []).includes(offender.id);
+
+    if (cardRoll < 0.065) {
+      // Straight red card!
+      defStats.redCards += 1;
+      session.halfStoppages = (session.halfStoppages || 0) + 2;
+      session.sentOffActorIds = [...(session.sentOffActorIds || []), offender.id];
+      if (defendingSide === 'home') session.homeStrength = Math.max(40, session.homeStrength - 5);
+      else session.awayStrength = Math.max(40, session.awayStrength - 5);
       if (offender.isUser) {
-        session.userPerf.yellowCard = true;
-        session.userPerf.rating = Math.max(4.0, Number((session.userPerf.rating - 0.3).toFixed(1)));
+        session.userPerf.redCard = true;
+        session.userPerf.rating = Math.max(3.0, Number((session.userPerf.rating - 1.5).toFixed(1)));
       }
       session.events.push({
         minute: session.minute,
+        addedTime: evAdded,
         team: defendingSide,
-        type: 'yellow',
+        type: 'red',
         actorId: offender.id,
         actorName: offender.name,
         isUserInvolved: offender.isUser,
-        text: `Yellow card shown to ${offender.name} for a late challenge in midfield.`,
+        text: `RED CARD! ${offender.name} is sent off for a serious foul — ${defendingSide === 'home' ? session.fixture.homeName : session.fixture.awayName} are down to 10 men!`,
       });
+    } else if (cardRoll < 0.30) {
+      defStats.yellowCards += 1;
+      session.halfStoppages = (session.halfStoppages || 0) + 1;
+      if (alreadyYellow) {
+        // Second yellow -> red card!
+        defStats.redCards += 1;
+        session.halfStoppages = (session.halfStoppages || 0) + 1;
+        session.sentOffActorIds = [...(session.sentOffActorIds || []), offender.id];
+        if (defendingSide === 'home') session.homeStrength = Math.max(40, session.homeStrength - 5);
+        else session.awayStrength = Math.max(40, session.awayStrength - 5);
+        if (offender.isUser) {
+          session.userPerf.redCard = true;
+          session.userPerf.rating = Math.max(3.2, Number((session.userPerf.rating - 1.2).toFixed(1)));
+        }
+        session.events.push({
+          minute: session.minute,
+          addedTime: evAdded,
+          team: defendingSide,
+          type: 'red',
+          actorId: offender.id,
+          actorName: offender.name,
+          tag: 'Second Yellow',
+          isUserInvolved: offender.isUser,
+          text: `RED CARD (2nd Yellow)! ${offender.name} commits another bookable offense and is given his marching orders!`,
+        });
+      } else {
+        session.yellowedActorIds = [...(session.yellowedActorIds || []), offender.id];
+        if (offender.isUser) {
+          session.userPerf.yellowCard = true;
+          session.userPerf.rating = Math.max(4.0, Number((session.userPerf.rating - 0.3).toFixed(1)));
+        }
+        session.events.push({
+          minute: session.minute,
+          addedTime: evAdded,
+          team: defendingSide,
+          type: 'yellow',
+          actorId: offender.id,
+          actorName: offender.name,
+          isUserInvolved: offender.isUser,
+          text: `Yellow card shown to ${offender.name} for a late challenge in midfield.`,
+        });
+      }
+    }
+
+    // Free kick note & shot sequence in dangerous attacking range
+    if (rng() < 0.50) {
+      const yds = 19 + Math.floor(rng() * 10);
+      session.events.push({
+        minute: session.minute,
+        addedTime: evAdded,
+        team: attackingSide,
+        type: 'free_kick',
+        actorId: fkTaker.id,
+        actorName: fkTaker.name,
+        tag: 'Free Kick',
+        isUserInvolved: fkTaker.isUser || offender.isUser || keeper.isUser,
+        text: `FREE KICK! Dangerous spot ${yds} yards out after ${offender.name}'s foul — ${fkTaker.name} lines it up over the wall.`,
+      });
+      if (rng() < 0.52) {
+        attStats.shots += 1;
+        const fkRes = rng();
+        if (fkRes < 0.22) {
+          attStats.shotsOnTarget += 1;
+          session.halfStoppages = (session.halfStoppages || 0) + 1;
+          if (attackingSide === 'home') session.homeGoals += 1;
+          else session.awayGoals += 1;
+          if (fkTaker.isUser) {
+            session.userPerf.shots += 1;
+            session.userPerf.shotsOnTarget += 1;
+            session.userPerf.goals += 1;
+            session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.05).toFixed(1)));
+          }
+          session.events.push({
+            minute: session.minute,
+            addedTime: evAdded,
+            team: attackingSide,
+            type: 'goal',
+            actorId: fkTaker.id,
+            actorName: fkTaker.name,
+            tag: 'Free Kick',
+            isUserInvolved: fkTaker.isUser || keeper.isUser,
+            text: `GOAL! SENSATIONAL FREE KICK! ${fkTaker.name} curls it up and over the wall past a stranded ${keeper.name}!`,
+          });
+        } else if (fkRes < 0.58) {
+          attStats.shotsOnTarget += 1;
+          defStats.saves += 1;
+          if (fkTaker.isUser) {
+            session.userPerf.shots += 1;
+            session.userPerf.shotsOnTarget += 1;
+            session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.22).toFixed(1)));
+          }
+          if (keeper.isUser) {
+            session.userPerf.saves += 1;
+            session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.45).toFixed(1)));
+          }
+          session.events.push({
+            minute: session.minute,
+            addedTime: evAdded,
+            team: defendingSide,
+            type: 'save',
+            actorId: keeper.id,
+            actorName: keeper.name,
+            tag: 'Free Kick',
+            isUserInvolved: fkTaker.isUser || keeper.isUser,
+            text: `Superb stop! ${keeper.name} leaps across to parry ${fkTaker.name}'s curling free kick away.`,
+          });
+        }
+      }
     }
   }
 
@@ -1176,7 +1584,7 @@ export function runInstantMatch(session: LiveMatchSession, user: UserPlayer): Li
     pendingKeyMoment: null,
   };
   let guard = 0;
-  while (current.phase !== 'fulltime' && guard < 150) {
+  while (current.phase !== 'fulltime' && guard < 240) {
     current = advanceMatchTick(current, user);
     guard++;
   }
@@ -1201,6 +1609,7 @@ function resolvePenaltyShootout(session: LiveMatchSession, rng: () => number): v
     minute: 120,
     team: hP > aP ? 'home' : 'away',
     type: 'fulltime',
+    tag: 'Penalty',
     text: `Penalty Shootout: ${winnerName} triumph ${hP}-${aP} on penalties!`,
   });
 }
@@ -1218,11 +1627,13 @@ function finalizeMatchSession(session: LiveMatchSession): void {
   if (session.userPerf.rating >= 8.2 || session.userPerf.goals >= 2) {
     session.userPerf.potm = true;
   }
+  const aetSuffix = session.wentToExtraTime && !session.wentToPenalties ? ' (AET)' : '';
   session.events.push({
     minute: session.minute,
     team: session.homeGoals >= session.awayGoals ? 'home' : 'away',
     type: 'fulltime',
-    text: `Full-Time: ${session.fixture.homeName} ${session.homeGoals} - ${session.awayGoals} ${session.fixture.awayName}.`,
+    tag: session.wentToExtraTime ? 'Extra Time' : undefined,
+    text: `Full-Time${aetSuffix}: ${session.fixture.homeName} ${session.homeGoals} - ${session.awayGoals} ${session.fixture.awayName}.`,
   });
 }
 

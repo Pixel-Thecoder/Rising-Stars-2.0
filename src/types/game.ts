@@ -494,7 +494,9 @@ export interface MatchEvent {
     | 'sub'
     | 'injury'
     | 'corner'
+    | 'free_kick'
     | 'penalty_awarded'
+    | 'stoppage_time'
     | 'halftime'
     | 'fulltime'
     | 'extratime';
@@ -503,6 +505,7 @@ export interface MatchEvent {
   assistId?: string;
   assistName?: string;
   text: string;
+  tag?: 'Free Kick' | 'Penalty' | 'Second Yellow' | 'Stoppage Time' | 'Extra Time';
   isUserInvolved?: boolean;
 }
 
@@ -789,6 +792,7 @@ export interface WorldCupMatch {
   awayGoals?: number;
   homePens?: number;
   awayPens?: number;
+  wentToExtraTime?: boolean;
   winnerId?: string;
   played: boolean;
   scorers?: { name: string; minute: number; team: 'home' | 'away' }[];

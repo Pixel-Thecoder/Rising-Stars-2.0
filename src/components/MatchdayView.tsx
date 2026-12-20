@@ -13,6 +13,7 @@ import {
   advanceMatchTick,
   createLiveMatchSession,
   extractMatchSummary,
+  formatMatchClock,
   LiveMatchSession,
   resolveKeyMomentChoice,
   runInstantMatch,
@@ -398,12 +399,24 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
             {session.phase === 'halftime'
               ? 'HT'
               : session.phase === 'fulltime'
-                ? 'FT'
-                : session.pendingKeyMoment
-                  ? `${session.minute}' · Decision Required`
-                  : session.paused
-                    ? `${session.minute}' · Paused`
-                    : `${session.minute}' · ${session.speed}`}
+                ? session.wentToPenalties
+                  ? 'FT (Pens)'
+                  : session.wentToExtraTime
+                    ? 'AET'
+                    : 'FT'
+                : (() => {
+                    const clk = formatMatchClock(session.minute, session.addedTime);
+                    const target = session.stoppageTarget && session.stoppageTarget > 0 ? ` (+${session.stoppageTarget})` : '';
+                    const phasePrefix =
+                      session.phase === 'extra-time-1'
+                        ? 'ET 1H · '
+                        : session.phase === 'extra-time-2'
+                          ? 'ET 2H · '
+                          : '';
+                    if (session.pendingKeyMoment) return `${phasePrefix}${clk}${target} · Decision Required`;
+                    if (session.paused) return `${phasePrefix}${clk}${target} · Paused`;
+                    return `${phasePrefix}${clk}${target} · ${session.speed}`;
+                  })()}
           </span>
           <span className="text-xs text-slate-400">
             Your Rating:{' '}
@@ -426,7 +439,12 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
             {session.homeGoals} - {session.awayGoals}
             {session.wentToPenalties && (
               <span className="block text-xs text-emerald-400 font-normal mt-1">
-                ({session.homePenalties} - {session.awayPenalties} pens)
+                ({session.homePenalties} - {session.awayPenalties} pens · AET)
+              </span>
+            )}
+            {session.wentToExtraTime && !session.wentToPenalties && (
+              <span className="block text-xs text-sky-400 font-normal mt-1">
+                After Extra Time
               </span>
             )}
           </div>
@@ -637,23 +655,54 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
         <div className="lg:col-span-2 bg-[#101829] border border-white/8 rounded-xl p-5">
           <h3 className="text-sm font-semibold text-white mb-3">Live Match Commentary</h3>
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-            {[...session.events].reverse().map((ev, idx) => (
-              <div
-                key={`${ev.minute}_${idx}`}
-                className={`p-2.5 rounded-lg text-xs flex items-start gap-3 ${
-                  ev.type === 'goal'
-                    ? 'bg-emerald-950/50 border border-emerald-500/30 text-emerald-100'
-                    : ev.isUserInvolved
-                      ? 'bg-[#162238] border border-white/10 text-slate-100'
-                      : 'bg-[#080E1A] border border-white/5 text-slate-300'
-                }`}
-              >
-                <span className="font-mono tabular-nums font-semibold text-emerald-400 shrink-0 w-8">
-                  {ev.minute}&apos;
-                </span>
-                <span>{ev.text}</span>
-              </div>
-            ))}
+            {[...session.events].reverse().map((ev, idx) => {
+              const badge =
+                ev.type === 'red'
+                  ? { label: ev.tag === 'Second Yellow' ? '2ND YEL' : 'RED', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' }
+                  : ev.tag === 'Penalty' || ev.type === 'penalty_awarded'
+                    ? { label: 'PEN', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' }
+                    : ev.tag === 'Free Kick' || ev.type === 'free_kick'
+                      ? { label: 'FREE KICK', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' }
+                      : ev.type === 'stoppage_time'
+                        ? { label: 'ADDED TIME', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' }
+                        : ev.type === 'extratime'
+                          ? { label: 'EXTRA TIME', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' }
+                          : ev.type === 'yellow'
+                            ? { label: 'YELLOW', cls: 'bg-yellow-500/15 text-yellow-300 border-yellow-500/35' }
+                            : null;
+              return (
+                <div
+                  key={`${ev.minute}_${ev.addedTime || 0}_${idx}`}
+                  className={`p-2.5 rounded-lg text-xs flex items-start gap-2.5 ${
+                    ev.type === 'goal'
+                      ? 'bg-emerald-950/50 border border-emerald-500/30 text-emerald-100'
+                      : ev.type === 'red'
+                        ? 'bg-rose-950/45 border border-rose-500/35 text-rose-100'
+                        : ev.type === 'penalty_awarded'
+                          ? 'bg-amber-950/40 border border-amber-500/30 text-amber-100'
+                          : ev.type === 'free_kick'
+                            ? 'bg-sky-950/35 border border-sky-500/25 text-sky-100'
+                            : ev.type === 'stoppage_time' || ev.type === 'extratime'
+                              ? 'bg-indigo-950/35 border border-indigo-500/25 text-indigo-100'
+                              : ev.isUserInvolved
+                                ? 'bg-[#162238] border border-white/10 text-slate-100'
+                                : 'bg-[#080E1A] border border-white/5 text-slate-300'
+                  }`}
+                >
+                  <span className="font-mono tabular-nums font-semibold text-emerald-400 shrink-0 w-12">
+                    {formatMatchClock(ev.minute, ev.addedTime)}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    {badge && (
+                      <span className={`inline-block mr-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide border ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    )}
+                    <span>{ev.text}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -670,11 +719,12 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
               { label: 'Saves', h: session.homeStats.saves, a: session.awayStats.saves },
               { label: 'Fouls', h: session.homeStats.fouls, a: session.awayStats.fouls },
               { label: 'Yellow Cards', h: session.homeStats.yellowCards, a: session.awayStats.yellowCards },
+              { label: 'Red Cards', h: session.homeStats.redCards, a: session.awayStats.redCards, isRed: true },
             ].map((row) => (
               <div key={row.label} className="flex items-center justify-between py-1.5 border-b border-white/6 last:border-0">
-                <span className="font-mono tabular-nums font-semibold text-white w-12">{row.h}</span>
+                <span className={`font-mono tabular-nums font-semibold w-12 ${row.isRed && Number(row.h) > 0 ? 'text-rose-400' : 'text-white'}`}>{row.h}</span>
                 <span className="text-slate-400 text-center flex-1">{row.label}</span>
-                <span className="font-mono tabular-nums font-semibold text-white w-12 text-right">{row.a}</span>
+                <span className={`font-mono tabular-nums font-semibold w-12 text-right ${row.isRed && Number(row.a) > 0 ? 'text-rose-400' : 'text-white'}`}>{row.a}</span>
               </div>
             ))}
           </div>
