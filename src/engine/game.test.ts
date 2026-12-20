@@ -12,6 +12,7 @@ import {
   findYouthLeagueAndClub,
   awardTrophyToUser,
   checkAndAwardCompletedLeagueTrophies,
+  reconcileTrophiesFromState,
 } from './careerEngine';
 import { advanceCupRound, canSimulateCupRound, computeLeagueLeaders } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
@@ -1660,13 +1661,86 @@ test('League, youth league, and cup trophies are awarded, deduplicated, saved in
   assert.ok(adv.state.seasonHistory[0].trophies.includes(`${userLeague.name} Champions`));
   assert.ok(adv.state.seasonHistory[0].trophies.includes('FA Cup'));
 
-  // 5. Legacy save missing trophies hydrates cleanly to []
+  // 5. Legacy save missing trophies automatically backfills previously won trophies on import
   const raw = JSON.parse(exportCareerJson(career));
   if (raw.state) delete raw.state.trophies;
   delete raw.trophies;
   const reimported = importCareerJson(JSON.stringify(raw));
   assert.ok(reimported.state, reimported.error || 'Expected valid reimported state');
-  assert.ok(Array.isArray(reimported.state.trophies) && reimported.state.trophies.length === 0);
+  assert.ok(Array.isArray(reimported.state.trophies));
+  assert.equal(reimported.state.trophies.length, 2, 'Expected league & FA Cup trophies to be backfilled on legacy save import');
+  assert.ok(reimported.state.trophies.some((t) => t.name === `${userLeague.name} Champions`));
+  assert.ok(reimported.state.trophies.some((t) => t.name === 'FA Cup'));
+});
+
+test('reconcileTrophiesFromState backfills current-save trophies, ignores pre-seeded club history, and stays idempotent', () => {
+  const fresh = createNewCareer({
+    firstName: 'Alex',
+    surname: 'Sync',
+    nationalityId: 'eng',
+    startingAge: 21,
+    hometown: 'London',
+    primaryPosition: 'CM',
+    preferredFoot: 'Right',
+    heightCm: 179,
+    weightKg: 73,
+    playingStyle: 'Box-to-Box',
+    archetype: 'Engine',
+    shirtNumber: 8,
+    personality: 'Disciplined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+  fresh.player.squadTier = 'First Team';
+  const club = fresh.clubs.find((c) => c.id === fresh.player.clubId)!;
+  const league = fresh.leagues.find((l) => l.id === club.leagueId)!;
+  const nation = fresh.countries.find((c) => c.name === fresh.player.nationality)!;
+
+  // Pre-seeded club history must NOT be falsely counted as a career trophy
+  club.trophies = [`${league.name} Champions`, 'Domestic Cup'];
+  assert.deepEqual(reconcileTrophiesFromState(fresh), []);
+  assert.equal(fresh.trophies?.length, 0);
+
+  // Add real in-save trophies from multiple legacy sources (cup winner, untagged real cup, year-tagged league, World Cup, intl)
+  club.trophies.push('Carabao Cup', `${league.name} Champions (${fresh.season}/${fresh.season + 1})`);
+  const targetComp = fresh.competitions.find((c) => c.type === 'Continental')!;
+  targetComp.winnerClubId = club.id;
+  fresh.worldCup.phase = 'Completed';
+  fresh.worldCup.championId = nation.id;
+  fresh.worldCup.championName = nation.name;
+  const intl = fresh.internationalTournaments[0];
+  intl.phase = 'Completed';
+  intl.championId = nation.id;
+  intl.championName = nation.name;
+
+  // Simulate an old save where state.trophies was missing/empty
+  fresh.trophies = [];
+  const added = reconcileTrophiesFromState(fresh);
+  assert.equal(added.length, 5, `Expected 5 reconciled trophies, got ${added.length}: ${added.join(', ')}`);
+  assert.equal(fresh.trophies.length, 5);
+  assert.ok(fresh.trophies.some((t) => t.name === 'Carabao Cup'));
+  assert.ok(fresh.trophies.some((t) => t.name === `${league.name} Champions`));
+  assert.ok(fresh.trophies.some((t) => t.name === targetComp.name));
+  assert.ok(fresh.trophies.some((t) => t.name === `FIFA World Cup ${fresh.worldCup.year}`));
+  assert.ok(fresh.trophies.some((t) => t.name === intl.name));
+
+  // Idempotent: second run adds nothing and does not duplicate
+  const secondAdded = reconcileTrophiesFromState(fresh);
+  assert.equal(secondAdded.length, 0);
+  assert.equal(fresh.trophies.length, 5);
+
+  // Pre-career year-tagged honors are ignored when newer careerStartSeason is later
+  club.trophies.push(`${league.name} Champions (2020/2021)`);
+  assert.equal(reconcileTrophiesFromState(fresh).length, 0);
+  assert.equal(fresh.trophies.length, 5);
 });
 
 

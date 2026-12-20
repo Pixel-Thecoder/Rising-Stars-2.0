@@ -2,6 +2,7 @@ import { GameState, SaveSlotMetadata } from '../types/game';
 import { createInitialSignatureMoves } from './signatureMovesEngine';
 import { computeAllLeagueRankings } from './leagueRankingEngine';
 import { createInternationalTournaments } from './internationalTournamentsEngine';
+import { reconcileTrophiesFromState } from './careerEngine';
 import { ALL_COUNTRIES } from '../data/countriesAndLeagues';
 
 const DB_NAME = 'rising_star_v8_db';
@@ -109,7 +110,12 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
       });
       db.close();
       if (record?.payload && validateGameState(record.payload).valid) {
-        return hydrateV10Defaults(record.payload);
+        const beforeCount = Array.isArray(record.payload.trophies) ? record.payload.trophies.length : 0;
+        const hydrated = hydrateV10Defaults(record.payload);
+        if ((hydrated.trophies?.length || 0) > beforeCount) {
+          void saveCareerSlot(hydrated);
+        }
+        return hydrated;
       }
     } catch {
       // Try fallback
@@ -120,7 +126,14 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
       const raw = localStorage.getItem(`${AUTOSAVE_FALLBACK_KEY}_${saveId}`);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (validateGameState(parsed).valid) return hydrateV10Defaults(parsed);
+        if (validateGameState(parsed).valid) {
+          const beforeCount = Array.isArray(parsed.trophies) ? parsed.trophies.length : 0;
+          const hydrated = hydrateV10Defaults(parsed);
+          if ((hydrated.trophies?.length || 0) > beforeCount) {
+            void saveCareerSlot(hydrated);
+          }
+          return hydrated;
+        }
       }
     } catch {
       return null;
@@ -254,9 +267,10 @@ export function hydrateV10Defaults(raw: GameState): GameState {
     },
     leagueRankings,
     leagueRankingHistory: Array.isArray(raw.leagueRankingHistory) ? raw.leagueRankingHistory : [],
-    trophies: Array.isArray(raw.trophies) ? raw.trophies : [],
+    trophies: Array.isArray(raw.trophies) ? [...raw.trophies] : [],
     internationalTournaments,
   };
+  reconcileTrophiesFromState(hydrated);
   return hydrated;
 }
 

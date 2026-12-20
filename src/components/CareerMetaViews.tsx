@@ -8,7 +8,7 @@ import {
   NewsItem,
   SaveSlotMetadata,
 } from '../types/game';
-import { Download, Upload, Save, Trash2, CheckCircle2, Trophy } from 'lucide-react';
+import { Download, Upload, Save, Trash2, CheckCircle2, Trophy, RefreshCw } from 'lucide-react';
 import { getContextualManagerTopics } from '../engine/decisionEngine';
 import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 
@@ -232,17 +232,34 @@ export const NewsView: React.FC<{ state: GameState }> = ({ state }) => {
   );
 };
 
-export const CareerHistoryView: React.FC<{ state: GameState }> = ({ state }) => {
+export const CareerHistoryView: React.FC<{
+  state: GameState;
+  onSyncTrophies?: () => void;
+}> = ({ state, onSyncTrophies }) => {
   const trophies = state.trophies || [];
   return (
     <div className="space-y-6">
       <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 text-amber-400" />
             <h3 className="text-sm font-semibold text-white">Trophy Cabinet ({trophies.length})</h3>
           </div>
-          <span className="text-xs text-slate-400">League titles, cups, continental &amp; international honors</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-400 hidden sm:inline">
+              League titles, cups, continental &amp; international honors
+            </span>
+            {onSyncTrophies && (
+              <button
+                type="button"
+                onClick={onSyncTrophies}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
+                Sync Trophies
+              </button>
+            )}
+          </div>
         </div>
         {trophies.length === 0 ? (
           <p className="text-xs text-slate-400">

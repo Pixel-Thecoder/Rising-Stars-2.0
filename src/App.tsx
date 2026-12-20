@@ -26,6 +26,7 @@ import {
   generateSponsorshipIfEligible,
   NewCareerConfig,
   processMatchCompletion,
+  reconcileTrophiesFromState,
   recordDecision,
   updateKeyMomentFrequencySetting,
   updateMatchModeSetting,
@@ -175,7 +176,12 @@ export function App() {
     setActivePage('home');
     setOverrideFixture(null);
     setScreen('playing');
-    pushToasts([`Resumed ${loaded.player.firstName} ${loaded.player.surname}'s career.`]);
+    const trophyCount = loaded.trophies?.length || 0;
+    pushToasts([
+      trophyCount > 0
+        ? `Resumed ${loaded.player.firstName} ${loaded.player.surname}'s career (${trophyCount} ${trophyCount === 1 ? 'trophy' : 'trophies'} in cabinet).`
+        : `Resumed ${loaded.player.firstName} ${loaded.player.surname}'s career.`,
+    ]);
   };
 
   const handleDeleteSave = async (saveId: string) => {
@@ -1031,7 +1037,22 @@ export function App() {
 
       {activePage === 'news' && <NewsView state={gameState} />}
 
-      {activePage === 'career-history' && <CareerHistoryView state={gameState} />}
+      {activePage === 'career-history' && (
+        <CareerHistoryView
+          state={gameState}
+          onSyncTrophies={() => {
+            const copy: GameState = structuredClone(gameState);
+            const added = reconcileTrophiesFromState(copy);
+            setGameState(copy);
+            void persistIfAutosave(copy, true);
+            pushToasts([
+              added.length > 0
+                ? `Synced ${added.length} missing ${added.length === 1 ? 'trophy' : 'trophies'}: ${added.join(', ')}.`
+                : `Trophy Cabinet is up to date (${copy.trophies?.length || 0} total).`,
+            ]);
+          }}
+        />
+      )}
 
       {activePage === 'settings' && (
         <SettingsView

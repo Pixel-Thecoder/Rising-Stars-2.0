@@ -1124,13 +1124,15 @@ export function computeSeasonalAwards(
 
 export function awardTrophyToUser(
   state: GameState,
-  record: Omit<TrophyRecord, 'id'>
+  record: Omit<TrophyRecord, 'id'>,
+  options?: { silent?: boolean }
 ): string | null {
   if (!Array.isArray(state.trophies)) state.trophies = [];
+  const normName = record.name.trim().toLowerCase();
   const exists = state.trophies.some(
     (t) =>
       t.season === record.season &&
-      t.name === record.name &&
+      t.name.trim().toLowerCase() === normName &&
       t.clubOrNation === record.clubOrNation
   );
   if (exists) return null;
@@ -1142,55 +1144,68 @@ export function awardTrophyToUser(
   state.trophies.unshift(full);
 
   const p = state.player;
-  p.confidence = Math.min(100, p.confidence + 12);
-  p.coachTrust = Math.min(100, p.coachTrust + 8);
-  p.teamTrust = Math.min(100, p.teamTrust + 8);
-  p.reputation.local = Math.min(100, p.reputation.local + 8);
-  p.reputation.national = Math.min(100, p.reputation.national + 10);
-  if (record.competitionType === 'Continental' || record.competitionType === 'World Cup' || record.competitionType === 'International') {
-    p.reputation.international = Math.min(100, p.reputation.international + 12);
+  if (!options?.silent) {
+    p.confidence = Math.min(100, p.confidence + 12);
+    p.coachTrust = Math.min(100, p.coachTrust + 8);
+    p.teamTrust = Math.min(100, p.teamTrust + 8);
+    p.reputation.local = Math.min(100, p.reputation.local + 8);
+    p.reputation.national = Math.min(100, p.reputation.national + 10);
+    if (record.competitionType === 'Continental' || record.competitionType === 'World Cup' || record.competitionType === 'International') {
+      p.reputation.international = Math.min(100, p.reputation.international + 12);
+    }
   }
 
-  if (!state.achievementsUnlocked.includes('First Career Trophy')) {
-    state.achievementsUnlocked.push('First Career Trophy');
-  }
-  if ((record.competitionType === 'League' || record.competitionType === 'Youth League') && !state.achievementsUnlocked.includes('First League Title')) {
-    state.achievementsUnlocked.push('First League Title');
+  if (Array.isArray(state.achievementsUnlocked)) {
+    if (!state.achievementsUnlocked.includes('First Career Trophy')) {
+      state.achievementsUnlocked.push('First Career Trophy');
+    }
+    if ((record.competitionType === 'League' || record.competitionType === 'Youth League') && !state.achievementsUnlocked.includes('First League Title')) {
+      state.achievementsUnlocked.push('First League Title');
+    }
   }
 
-  for (const obj of state.objectives) {
-    if (!obj.completed && obj.metric === 'trophies') {
-      obj.progress += 1;
-      if (obj.progress >= obj.target) {
-        obj.completed = true;
+  if (Array.isArray(state.objectives)) {
+    for (const obj of state.objectives) {
+      if (!obj.completed && obj.metric === 'trophies') {
+        obj.progress += 1;
+        if (obj.progress >= obj.target) {
+          obj.completed = true;
+        }
       }
     }
   }
 
-  state.timeline.unshift({
-    id: `tl_tr_${Date.now()}_${state.trophies.length}`,
-    date: record.date,
-    season: record.season,
-    type: 'Trophy',
-    title: `Won ${record.name}`,
-    description: `${record.clubOrNation} lifted the ${record.name} (${record.seasonLabel}).`,
-  });
+  if (!options?.silent) {
+    if (Array.isArray(state.timeline)) {
+      state.timeline.unshift({
+        id: `tl_tr_${Date.now()}_${state.trophies.length}`,
+        date: record.date,
+        season: record.season,
+        type: 'Trophy',
+        title: `Won ${record.name}`,
+        description: `${record.clubOrNation} lifted the ${record.name} (${record.seasonLabel}).`,
+      });
+    }
 
-  state.news.unshift({
-    id: `news_tr_${Date.now()}_${state.trophies.length}`,
-    date: record.date,
-    category: record.competitionType === 'World Cup' ? 'World Cup' : record.competitionType === 'International' ? 'International' : 'Club',
-    headline: `CHAMPIONS! ${record.clubOrNation} win the ${record.name}`,
-    body: `${p.firstName} ${p.surname} celebrates lifting the ${record.name} (${record.seasonLabel}) as the trophy enters the career cabinet.`,
-    isUserRelated: true,
-  });
+    if (Array.isArray(state.news)) {
+      state.news.unshift({
+        id: `news_tr_${Date.now()}_${state.trophies.length}`,
+        date: record.date,
+        category: record.competitionType === 'World Cup' ? 'World Cup' : record.competitionType === 'International' ? 'International' : 'Club',
+        headline: `CHAMPIONS! ${record.clubOrNation} win the ${record.name}`,
+        body: `${p.firstName} ${p.surname} celebrates lifting the ${record.name} (${record.seasonLabel}) as the trophy enters the career cabinet.`,
+        isUserRelated: true,
+      });
+    }
+  }
 
   return `CHAMPIONS! Won the ${record.name} (${record.seasonLabel}) — Trophy added to your cabinet!`;
 }
 
 export function checkAndAwardCompletedLeagueTrophies(
   state: GameState,
-  forceAll = false
+  forceAll = false,
+  options?: { silent?: boolean }
 ): string[] {
   const msgs: string[] = [];
   const p = state.player;
@@ -1228,20 +1243,302 @@ export function checkAndAwardCompletedLeagueTrophies(
 
     if (userWonSeniorLeague || userWonYouthLeague || userWonSeniorWithoutYouth) {
       const displayTeam = userWonYouthLeague ? `${userClub.name} ${p.squadTier}` : userClub.name;
-      const msg = awardTrophyToUser(state, {
-        name: `${lg.name} Champions`,
-        competitionType: lg.isYouth ? 'Youth League' : 'League',
-        season: state.season,
-        seasonLabel,
-        date: state.currentDate,
-        clubOrNation: displayTeam,
-        wonByUser: true,
-      });
+      const msg = awardTrophyToUser(
+        state,
+        {
+          name: `${lg.name} Champions`,
+          competitionType: lg.isYouth ? 'Youth League' : 'League',
+          season: state.season,
+          seasonLabel,
+          date: state.currentDate,
+          clubOrNation: displayTeam,
+          wonByUser: true,
+        },
+        options
+      );
       if (msg) msgs.push(msg);
     }
   }
 
   return msgs;
+}
+
+function inferTrophyType(name: string): TrophyRecord['competitionType'] {
+  const lower = name.toLowerCase();
+  if (lower.includes('world cup')) return 'World Cup';
+  if (/\bu1[5789]\b/.test(lower) || lower.includes('youth')) return 'Youth League';
+  if (
+    lower.includes('champions league') ||
+    lower.includes('europa league') ||
+    lower.includes('conference league') ||
+    lower.includes('libertadores') ||
+    lower.includes('sudamericana') ||
+    lower.includes('acl')
+  ) {
+    return 'Continental';
+  }
+  if (
+    lower.includes('euro') ||
+    lower.includes('copa america') ||
+    lower.includes('afcon') ||
+    lower.includes('asian cup') ||
+    lower.includes('gold cup') ||
+    lower.includes('nations league') ||
+    lower.includes('ofc nations')
+  ) {
+    return 'International';
+  }
+  if (
+    lower.includes('cup') ||
+    lower.includes('copa ') ||
+    lower.includes('dfb') ||
+    lower.includes('coppa') ||
+    lower.includes('coupe') ||
+    lower.includes('taça') ||
+    lower.includes('shield') ||
+    lower.includes('trophy')
+  ) {
+    return 'Domestic Cup';
+  }
+  return 'League';
+}
+
+/**
+ * Scans an existing/loaded career state for trophies already won (completed
+ * leagues, youth leagues, cups, World Cup, international tournaments, past
+ * seasonHistory, Trophy timeline entries, and club honors) and backfills any
+ * missing records into `state.trophies` without duplicating or re-boosting stats.
+ * Returns the names of newly added trophies.
+ */
+export function reconcileTrophiesFromState(state: GameState): string[] {
+  if (!Array.isArray(state.trophies)) state.trophies = [];
+  const added: string[] = [];
+  const p = state.player;
+  const userClub = state.clubs.find((c) => c.id === p.clubId);
+  const userCountry = (state.countries || []).find((c) => c.name === p.nationality);
+  const currentSeason = state.season || 2026;
+  const historySeasons = Array.isArray(state.seasonHistory) ? state.seasonHistory.map((s) => s.season) : [];
+  const careerStartSeason = historySeasons.length > 0 ? Math.min(...historySeasons, currentSeason) : currentSeason;
+
+  const hasNameSeason = (name: string, season: number): boolean => {
+    const norm = name.trim().toLowerCase();
+    return state.trophies!.some((t) => t.season === season && t.name.trim().toLowerCase() === norm);
+  };
+  const hasAnyName = (name: string): boolean => {
+    const norm = name.trim().toLowerCase();
+    return state.trophies!.some((t) => t.name.trim().toLowerCase() === norm);
+  };
+  const addSilent = (record: Omit<TrophyRecord, 'id'>) => {
+    if (awardTrophyToUser(state, record, { silent: true })) {
+      added.push(`${record.name} (${record.seasonLabel})`);
+    }
+  };
+
+  // 1. Completed senior & youth leagues in the current campaign
+  const beforeLeague = state.trophies.length;
+  checkAndAwardCompletedLeagueTrophies(state, false, { silent: true });
+  if (state.trophies.length > beforeLeague) {
+    for (let i = 0; i < state.trophies.length - beforeLeague; i++) {
+      added.push(`${state.trophies[i].name} (${state.trophies[i].seasonLabel})`);
+    }
+  }
+
+  // 2. Completed domestic & continental competitions in the current campaign
+  if (userClub && Array.isArray(state.competitions)) {
+    for (const comp of state.competitions) {
+      if (comp.winnerClubId === userClub.id && !hasNameSeason(comp.name, currentSeason)) {
+        addSilent({
+          name: comp.name,
+          competitionType: comp.type === 'Continental' ? 'Continental' : 'Domestic Cup',
+          season: currentSeason,
+          seasonLabel: `${currentSeason}/${currentSeason + 1}`,
+          date: state.currentDate,
+          clubOrNation: userClub.name,
+          wonByUser: true,
+        });
+      }
+    }
+  }
+
+  // 3. Completed World Cup won by user's nation
+  if (
+    userCountry &&
+    state.worldCup &&
+    state.worldCup.phase === 'Completed' &&
+    (state.worldCup.championId === userCountry.id || state.worldCup.championName === userCountry.name)
+  ) {
+    const wcName = `FIFA World Cup ${state.worldCup.year}`;
+    if (!hasNameSeason(wcName, state.worldCup.year)) {
+      addSilent({
+        name: wcName,
+        competitionType: 'World Cup',
+        season: state.worldCup.year,
+        seasonLabel: String(state.worldCup.year),
+        date: state.currentDate,
+        clubOrNation: userCountry.name,
+        wonByUser: true,
+      });
+    }
+  }
+
+  // 4. Completed international tournaments won by user's nation
+  if (userCountry && Array.isArray(state.internationalTournaments)) {
+    for (const t of state.internationalTournaments) {
+      if (
+        t.phase === 'Completed' &&
+        (t.championId === userCountry.id || t.championName === userCountry.name) &&
+        !hasNameSeason(t.name, t.year)
+      ) {
+        addSilent({
+          name: t.name,
+          competitionType: 'International',
+          season: t.year,
+          seasonLabel: t.editionLabel || String(t.year),
+          date: state.currentDate,
+          clubOrNation: userCountry.name,
+          wonByUser: true,
+        });
+      }
+    }
+  }
+
+  // 5. Previously completed seasonHistory snapshots
+  if (Array.isArray(state.seasonHistory)) {
+    for (const sh of state.seasonHistory) {
+      if (!Array.isArray(sh.trophies)) continue;
+      for (const rawName of sh.trophies) {
+        const cleanName = String(rawName || '').trim();
+        if (!cleanName || hasNameSeason(cleanName, sh.season)) continue;
+        addSilent({
+          name: cleanName,
+          competitionType: inferTrophyType(cleanName),
+          season: sh.season,
+          seasonLabel: `${sh.season}/${sh.season + 1}`,
+          date: `${sh.season + 1}-06-15`,
+          clubOrNation: sh.clubName,
+          wonByUser: true,
+        });
+      }
+    }
+  }
+
+  // 6. Existing Trophy timeline entries
+  if (Array.isArray(state.timeline)) {
+    for (const entry of state.timeline) {
+      if (entry.type !== 'Trophy') continue;
+      const cleanName = entry.title.replace(/^Won\s+/i, '').trim();
+      if (!cleanName || hasNameSeason(cleanName, entry.season)) continue;
+      const cType = inferTrophyType(cleanName);
+      addSilent({
+        name: cleanName,
+        competitionType: cType,
+        season: entry.season,
+        seasonLabel: cType === 'World Cup' ? String(entry.season) : `${entry.season}/${entry.season + 1}`,
+        date: entry.date,
+        clubOrNation:
+          cType === 'World Cup' || cType === 'International'
+            ? userCountry?.name || userClub?.name || 'National Team'
+            : userClub?.name || 'Your Club',
+        wonByUser: true,
+      });
+    }
+  }
+
+  // 7. Club honors (user senior club + active youth club) excluding pre-seeded untagged history
+  if (userClub) {
+    const isYouthTier = p.squadTier !== 'First Team' && p.squadTier !== 'Reserve';
+    const { youthClubId } = findYouthLeagueAndClub(state.leagues, userClub, state.clubs, p.squadTier);
+    const youthClub = youthClubId && youthClubId !== userClub.id
+      ? state.clubs.find((c) => c.id === youthClubId)
+      : undefined;
+    const compNames = new Set((state.competitions || []).map((c) => c.name.trim().toLowerCase()));
+    const preSeededLeagueLabels = new Set((state.leagues || []).map((l) => `${l.name} Champions`.toLowerCase()));
+
+    const candidateClubs: { club: typeof userClub; displayTeam: string }[] = [
+      { club: userClub, displayTeam: userClub.name },
+    ];
+    if (youthClub && isYouthTier) {
+      candidateClubs.push({ club: youthClub, displayTeam: `${userClub.name} ${p.squadTier}` });
+    }
+
+    for (const { club, displayTeam } of candidateClubs) {
+      if (!Array.isArray(club.trophies)) continue;
+      for (const rawHonor of club.trophies) {
+        const honor = String(rawHonor || '').trim();
+        if (!honor) continue;
+
+        // Year-tagged honors (e.g. "Premier League Champions (2026/2027)")
+        const yearMatch = honor.match(/^(.*?)\s*\((\d{4})\/(\d{4})\)$/);
+        if (yearMatch) {
+          const baseName = yearMatch[1].trim();
+          const year = Number(yearMatch[2]);
+          if (year >= careerStartSeason && baseName && !hasNameSeason(baseName, year)) {
+            addSilent({
+              name: baseName,
+              competitionType: inferTrophyType(baseName),
+              season: year,
+              seasonLabel: `${year}/${year + 1}`,
+              date: `${year + 1}-05-20`,
+              clubOrNation: displayTeam,
+              wonByUser: true,
+            });
+          }
+          continue;
+        }
+
+        // Skip pre-seeded club honors written by worldDatabase.ts ("Domestic Cup", untagged "<League> Champions")
+        const lowerHonor = honor.toLowerCase();
+        if (lowerHonor === 'domestic cup' || preSeededLeagueLabels.has(lowerHonor)) {
+          continue;
+        }
+
+        // Match actual cup/continental wins pushed by competitionEngine.ts
+        if ((compNames.has(lowerHonor) || inferTrophyType(honor) === 'Domestic Cup' || inferTrophyType(honor) === 'Continental') && !hasAnyName(honor)) {
+          const matchingNews = Array.isArray(state.news)
+            ? state.news.find(
+                (n) =>
+                  n.headline.toLowerCase().includes(honor.toLowerCase()) &&
+                  n.headline.toLowerCase().includes(club.name.toLowerCase()) &&
+                  (n.headline.toLowerCase().includes('win ') || n.headline.toLowerCase().includes('won '))
+              )
+            : undefined;
+          let inferredSeason = currentSeason;
+          let inferredDate = state.currentDate;
+          if (matchingNews?.date) {
+            inferredDate = matchingNews.date;
+            const y = Number(matchingNews.date.slice(0, 4));
+            const m = Number(matchingNews.date.slice(5, 7));
+            if (Number.isFinite(y) && Number.isFinite(m)) {
+              inferredSeason = m >= 7 ? y : y - 1;
+            }
+          }
+          addSilent({
+            name: honor,
+            competitionType: inferTrophyType(honor),
+            season: inferredSeason,
+            seasonLabel: `${inferredSeason}/${inferredSeason + 1}`,
+            date: inferredDate,
+            clubOrNation: displayTeam,
+            wonByUser: true,
+          });
+        }
+      }
+    }
+  }
+
+  // 8. Mirror any reconciled trophies for completed seasons into seasonHistory[i].trophies
+  if (Array.isArray(state.seasonHistory)) {
+    for (const sh of state.seasonHistory) {
+      if (!Array.isArray(sh.trophies)) sh.trophies = [];
+      for (const tr of state.trophies) {
+        if (tr.season === sh.season && !sh.trophies.includes(tr.name)) {
+          sh.trophies.push(tr.name);
+        }
+      }
+    }
+  }
+
+  return added;
 }
 
 function processSeasonTransition(state: GameState, rng: () => number): string[] {
