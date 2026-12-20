@@ -320,8 +320,8 @@ export function resolveKeyMomentChoice(
   }
 
   const successThreshold = Math.max(
-    22,
-    Math.min(94, 56 + (attrVal - oppStrength) * 0.9 + choice.difficultyMod + sigBonus - fatiguePenalty + formMod + chemistryMod)
+    34,
+    Math.min(94, 58 + (attrVal - oppStrength) * 0.55 + choice.difficultyMod + sigBonus - fatiguePenalty + formMod + chemistryMod)
   );
   const roll = rng() * 100;
   const succeeded = roll < successThreshold;
@@ -344,13 +344,14 @@ export function resolveKeyMomentChoice(
   if (outcomeType === 'shoot') {
     session.userPerf.shots += 1;
     teamStats.shots += 1;
-    if (succeeded && roll < successThreshold * (choice.signatureMoveId ? 0.66 : 0.58)) {
+    if (succeeded && roll < successThreshold * (choice.signatureMoveId ? 0.72 : 0.65)) {
       session.userPerf.shotsOnTarget += 1;
       teamStats.shotsOnTarget += 1;
       session.userPerf.goals += 1;
       if (uTeam === 'home') session.homeGoals += 1;
       else session.awayGoals += 1;
       session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.05).toFixed(1)));
+      const isHeader = choice.primaryAttr === 'heading';
       session.events.push({
         minute: session.minute,
         team: uTeam,
@@ -362,7 +363,9 @@ export function resolveKeyMomentChoice(
         isUserInvolved: true,
         text: choice.signatureMoveName
           ? `GOAL! ${userName} unleashes ${choice.signatureMoveName} past ${oppKeeper.name} off ${teammate.name}'s service!`
-          : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`,
+          : isHeader
+            ? `GOAL! Towering header by ${userName} off ${teammate.name}'s delivery beats ${oppKeeper.name}!`
+            : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`,
       });
     } else if (succeeded) {
       session.userPerf.shotsOnTarget += 1;
@@ -528,7 +531,7 @@ export function resolveKeyMomentChoice(
       });
     } else {
       oppStats.shots += 1;
-      if (rng() < 0.34) {
+      if (rng() < 0.28) {
         oppStats.shotsOnTarget += 1;
         if (uTeam === 'home') session.awayGoals += 1;
         else session.homeGoals += 1;
@@ -710,10 +713,12 @@ export function advanceMatchTick(
   session.homeStats.possession = Math.max(30, Math.min(70, Math.round(homePossShare)));
   session.awayStats.possession = 100 - session.homeStats.possession;
 
-  session.homeStats.passesAttempted += Math.round(8 + (session.homeStats.possession / 100) * 14);
-  session.homeStats.passesCompleted += Math.round(session.homeStats.passesAttempted * 0.035);
-  session.awayStats.passesAttempted += Math.round(8 + (session.awayStats.possession / 100) * 14);
-  session.awayStats.passesCompleted += Math.round(session.awayStats.passesAttempted * 0.035);
+  const homePassInc = Math.round(8 + (session.homeStats.possession / 100) * 14);
+  const awayPassInc = Math.round(8 + (session.awayStats.possession / 100) * 14);
+  session.homeStats.passesAttempted += homePassInc;
+  session.homeStats.passesCompleted += Math.round(homePassInc * 0.82);
+  session.awayStats.passesAttempted += awayPassInc;
+  session.awayStats.passesCompleted += Math.round(awayPassInc * 0.8);
 
   if (userActive) {
     session.userPerf.passesAttempted += 2;
@@ -772,7 +777,9 @@ export function advanceMatchTick(
   }
 
   // Autonomous event sequence (runs independently regardless of interactive key moments)
-  const attackingSide: 'home' | 'away' = rng() < session.homeStrength / totalStr ? 'home' : 'away';
+  const strengthDiff = session.homeStrength - session.awayStrength;
+  const homeAttackProb = Math.max(0.36, Math.min(0.64, 0.5 + strengthDiff / 90));
+  const attackingSide: 'home' | 'away' = rng() < homeAttackProb ? 'home' : 'away';
   const defendingSide: 'home' | 'away' = attackingSide === 'home' ? 'away' : 'home';
   const attLineup = attackingSide === 'home' ? session.homeLineup : session.awayLineup;
   const defLineup = defendingSide === 'home' ? session.homeLineup : session.awayLineup;
@@ -783,14 +790,18 @@ export function advanceMatchTick(
 
   const eventRoll = rng();
   if (eventRoll < 0.48) {
-    const creator = pickLineupActor(attLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB'], rng);
-    const finisher = pickLineupActor(attLineup.filter((p) => p.id !== creator.id), ['ST', 'CF', 'LW', 'RW', 'CAM'], rng);
+    const creator = pickLineupActor(attLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB', 'CB'], rng);
+    const finisherPool: Position[] =
+      rng() < 0.2
+        ? ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM']
+        : ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM'];
+    const finisher = pickLineupActor(attLineup.filter((p) => p.id !== creator.id), finisherPool, rng);
     const keeper = pickGoalkeeper(defLineup);
 
     attStats.shots += 1;
     const strengthEdge = Math.max(-18, Math.min(18, attStrength - defStrength));
-    const onTargetChance = Math.max(0.28, Math.min(0.60, 0.43 + strengthEdge * 0.008));
-    const goalChance = Math.max(0.11, Math.min(0.32, 0.19 + strengthEdge * 0.006));
+    const onTargetChance = Math.max(0.34, Math.min(0.58, 0.45 + strengthEdge * 0.005));
+    const goalChance = Math.max(0.16, Math.min(0.28, 0.21 + strengthEdge * 0.003));
     const onTargetRoll = rng();
 
     if (onTargetRoll < goalChance) {

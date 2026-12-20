@@ -379,7 +379,10 @@ export function advanceWorldCupKnockoutRound(
         goldenBall: userNationWon && userName ? userName : `${wc.championName} Playmaker`,
         goldenBoot: userNationWon && userName ? `${userName} (6 goals)` : `${wc.championName} Striker (7 goals)`,
         goldenGlove: `${wc.championName} Goalkeeper`,
-        bestYoungPlayer: userName && userCountryId ? userName : `Emerging Star (${pick(wc.teams, rng).name})`,
+        bestYoungPlayer:
+          userNationWon && userName
+            ? userName
+            : `Emerging Star (${wc.championName || pick(wc.teams, rng).name})`,
       };
     }
   }

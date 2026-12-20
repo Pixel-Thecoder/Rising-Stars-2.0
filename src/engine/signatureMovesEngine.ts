@@ -854,7 +854,11 @@ export function evaluateSignatureMovesAfterMatch(
         prog.progressXp = Math.min(100, prog.progressXp + 24);
         if (perf.rating >= prog.bestMatchImpact) {
           prog.bestMatchImpact = perf.rating;
-          const opp = summary.homeId === player.clubId ? summary.awayName : summary.homeName;
+          const isIntlMatch = summary.competitionType === 'International' || summary.competitionType === 'World Cup';
+          const isUserHome = isIntlMatch
+            ? summary.homeName === player.nationality || summary.homeName.startsWith(`${player.nationality} `)
+            : summary.homeId === player.clubId;
+          const opp = isUserHome ? summary.awayName : summary.homeName;
           prog.bestMatchDescription = `${perf.rating.toFixed(1)} rating vs ${opp} (${summary.competitionName})`;
         }
       } else {

@@ -124,10 +124,12 @@ export function generateDynamicMatchKeyMoment(
     situationType = rng() < 0.72 ? 'protect_late_lead' : 'defend_counter';
   } else if (isDefender) {
     const r = rng();
-    if (r < 0.52) situationType = 'defend_counter';
-    else if (r < 0.76) situationType = 'surrounded_pressure';
-    else if (r < 0.9) situationType = 'midfield_progression';
-    else situationType = 'set_piece';
+    if (r < 0.36) situationType = 'defend_counter';
+    else if (r < 0.54) situationType = 'surrounded_pressure';
+    else if (r < 0.68) situationType = 'midfield_progression';
+    else if (r < 0.84) situationType = 'set_piece';
+    else if (r < 0.94) situationType = 'attack_space';
+    else situationType = 'inside_box';
   } else if (isAttacker) {
     const r = rng();
     if (r < 0.34) situationType = 'inside_box';
@@ -311,21 +313,22 @@ export function generateDynamicMatchKeyMoment(
         outcomeType: 'cross',
       },
     ];
-    // Only offer long-range shot when player actually has reasonable shooting attributes & attacking profile
-    if (getAttr(user, 'longShots') >= 55 || isAttacker) {
-      candidatePool.push({
-        id: 'dyn_att_longshot',
-        label: 'Take a clean strike from 24 yards',
-        category: 'Attacking',
-        action: 'Long-range shot',
-        description: 'Test the goalkeeper from range while defenders back off.',
-        primaryAttr: 'longShots',
-        difficultyMod: -4,
-        riskLevel: 'High',
-        toneOrStyle: 'Ambitious',
-        outcomeType: 'shoot',
-      });
-    }
+    // Always allow the player to pull the trigger from space (even CBs/midfielders pushing forward)
+    const useShotPower = getAttr(user, 'shotPower') > getAttr(user, 'longShots');
+    candidatePool.push({
+      id: 'dyn_att_longshot',
+      label: isDefender
+        ? 'Drive forward & unleash a strike from the edge of the box'
+        : 'Take a clean strike from 24 yards',
+      category: 'Attacking',
+      action: isDefender ? 'Forward surge shot' : 'Long-range shot',
+      description: 'Test the goalkeeper from range while defenders back off.',
+      primaryAttr: useShotPower ? 'shotPower' : 'longShots',
+      difficultyMod: isAttacker ? -1 : 0,
+      riskLevel: 'High',
+      toneOrStyle: 'Ambitious',
+      outcomeType: 'shoot',
+    });
   } else if (situationType === 'surrounded_pressure') {
     phase = 'Midfield';
     pitchZone = 'Crowded Central Pocket';
@@ -487,78 +490,140 @@ export function generateDynamicMatchKeyMoment(
     ];
   } else if (situationType === 'set_piece') {
     phase = 'SetPiece';
-    pitchZone = isDefender ? 'Own Box (Corner Defense)' : 'Edge of Opposition Box';
-    pressureLevel = 'Moderate';
-    availableSpace = 'Balanced';
-    title = isDefender ? 'Defensive Set-Piece Assignment' : 'Dangerous Attacking Set Piece';
-    situation = isDefender
-      ? 'Opponents crowd the six-yard box ahead of an inswinging corner delivery.'
-      : `Free-kick won 22 yards from goal; ${ctx.teammateName} waits beside the ball.`;
-    candidatePool = isDefender
-      ? [
-          {
-            id: 'dyn_sp_zonal',
-            label: 'Attack the near-post flight in the air',
-            category: 'Defensive',
-            action: 'Aerial clearance',
-            description: 'Rise above traffic to head the delivery clear.',
-            primaryAttr: 'heading',
-            difficultyMod: 3,
-            riskLevel: 'Medium',
-            toneOrStyle: 'Balanced',
-            outcomeType: 'clear',
-          },
-          {
-            id: 'dyn_sp_mark',
-            label: 'Tightly track top aerial threat',
-            category: 'Defensive',
-            action: 'Goal-side marking',
-            description: 'Block their run cleanly without conceding a penalty.',
-            primaryAttr: 'marking',
-            difficultyMod: 5,
-            riskLevel: 'Low',
-            toneOrStyle: 'Professional',
-            outcomeType: 'jockey',
-          },
-        ]
-      : [
-          {
-            id: 'dyn_sp_shoot',
-            label: 'Curl direct effort over the defensive wall',
-            category: 'Attacking',
-            action: 'Direct free kick',
-            description: 'Aim toward the keeper’s top corner.',
-            primaryAttr: 'freeKicks',
-            difficultyMod: -2,
-            riskLevel: 'High',
-            toneOrStyle: 'Ambitious',
-            outcomeType: 'shoot',
-          },
-          {
-            id: 'dyn_sp_deliver',
-            label: `Whip whipped delivery onto ${ctx.teammateName}'s run`,
-            category: 'Attacking',
-            action: 'Set-piece delivery',
-            description: 'Drop the ball between keeper and backline.',
-            primaryAttr: 'crossing',
-            difficultyMod: 3,
-            riskLevel: 'Medium',
-            toneOrStyle: 'Team-first',
-            outcomeType: 'cross',
-          },
-          {
-            id: 'dyn_sp_short',
-            label: 'Play short to work a cleaner shooting angle',
-            category: 'Midfield',
-            action: 'Short set-piece routine',
-            description: 'Draw defenders out and reset tempo.',
-            primaryAttr: 'shortPassing',
-            difficultyMod: 6,
-            riskLevel: 'Low',
-            toneOrStyle: 'Safe',
-            outcomeType: 'pass_safe',
-          },
-        ];
+    const isAttackingSetPiece = !isDefender || rng() < 0.62;
+    if (!isAttackingSetPiece) {
+      pitchZone = 'Own Box (Corner Defense)';
+      pressureLevel = 'Moderate';
+      availableSpace = 'Balanced';
+      title = 'Defensive Set-Piece Assignment';
+      situation = 'Opponents crowd the six-yard box ahead of an inswinging corner delivery.';
+      candidatePool = [
+        {
+          id: 'dyn_sp_zonal',
+          label: 'Attack the near-post flight in the air',
+          category: 'Defensive',
+          action: 'Aerial clearance',
+          description: 'Rise above traffic to head the delivery clear.',
+          primaryAttr: 'heading',
+          difficultyMod: 3,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Balanced',
+          outcomeType: 'clear',
+        },
+        {
+          id: 'dyn_sp_mark',
+          label: 'Tightly track top aerial threat',
+          category: 'Defensive',
+          action: 'Goal-side marking',
+          description: 'Block their run cleanly without conceding a penalty.',
+          primaryAttr: 'marking',
+          difficultyMod: 5,
+          riskLevel: 'Low',
+          toneOrStyle: 'Professional',
+          outcomeType: 'jockey',
+        },
+        {
+          id: 'dyn_sp_counter_outlet',
+          label: `Clear early into space for ${ctx.teammateName}`,
+          category: 'Midfield',
+          action: 'Counter outlet clearance',
+          description: 'Turn defense into attack immediately after winning first contact.',
+          primaryAttr: 'longPassing',
+          difficultyMod: 2,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'through_ball',
+        },
+      ];
+    } else if (isDefender) {
+      pitchZone = 'Opposition Six-Yard Box (Attacking Corner)';
+      pressureLevel = 'High';
+      availableSpace = 'Tight';
+      title = 'Attacking Corner Opportunity';
+      situation = `You push up from defense for an inswinging corner delivery. ${ctx.teammateName} swings the ball toward your run at the back post!`;
+      candidatePool = [
+        {
+          id: 'dyn_sp_def_header',
+          label: 'Attack the cross with a powerful header on goal',
+          category: 'Attacking',
+          action: 'Corner header',
+          description: 'Leap above your marker and direct the header toward the far corner.',
+          primaryAttr: 'heading',
+          difficultyMod: 4,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Ambitious',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_sp_def_volley',
+          label: 'Strike the loose rebound first-time',
+          category: 'Attacking',
+          action: 'First-time box shot',
+          description: 'Fire low through the crowded box before the keeper resets.',
+          primaryAttr: 'shotPower',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Aggressive',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_sp_def_flick',
+          label: `Flick the header across goal for ${ctx.teammateName}`,
+          category: 'Attacking',
+          action: 'Header knock-down',
+          description: 'Guide the ball into the path of an arriving teammate for a tap-in.',
+          primaryAttr: 'heading',
+          difficultyMod: 5,
+          riskLevel: 'Low',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'through_ball',
+        },
+      ];
+    } else {
+      pitchZone = 'Edge of Opposition Box';
+      pressureLevel = 'Moderate';
+      availableSpace = 'Balanced';
+      title = 'Dangerous Attacking Set Piece';
+      situation = `Free-kick won 22 yards from goal; ${ctx.teammateName} waits beside the ball.`;
+      candidatePool = [
+        {
+          id: 'dyn_sp_shoot',
+          label: 'Curl direct effort over the defensive wall',
+          category: 'Attacking',
+          action: 'Direct free kick',
+          description: 'Aim toward the keeper’s top corner.',
+          primaryAttr: 'freeKicks',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Ambitious',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_sp_deliver',
+          label: `Whip delivery onto ${ctx.teammateName}'s run`,
+          category: 'Attacking',
+          action: 'Set-piece delivery',
+          description: 'Drop the ball between keeper and backline.',
+          primaryAttr: 'crossing',
+          difficultyMod: 3,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'cross',
+        },
+        {
+          id: 'dyn_sp_short',
+          label: 'Play short to work a cleaner shooting angle',
+          category: 'Midfield',
+          action: 'Short set-piece routine',
+          description: 'Draw defenders out and reset tempo.',
+          primaryAttr: 'shortPassing',
+          difficultyMod: 6,
+          riskLevel: 'Low',
+          toneOrStyle: 'Safe',
+          outcomeType: 'pass_safe',
+        },
+      ];
+    }
   } else {
     // midfield_progression
     phase = 'Midfield';

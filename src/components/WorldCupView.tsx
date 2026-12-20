@@ -150,7 +150,9 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
               <div key={g} className="bg-[#101829] border border-white/8 rounded-xl p-4">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="text-sm font-semibold text-white">Group {g}</h3>
-                  <span className="text-[11px] text-slate-400">Top 2 + 8 Best 3rd</span>
+                  <span className="text-[11px] text-slate-400">
+                    {wc.format === '32-Team' ? 'Top 2 advance' : 'Top 2 + 8 Best 3rd'}
+                  </span>
                 </div>
                 <table className="w-full text-xs">
                   <thead>

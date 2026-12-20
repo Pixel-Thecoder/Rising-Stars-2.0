@@ -3,6 +3,7 @@ import { Fixture, GameState } from '../types/game';
 import { PlayCircle } from 'lucide-react';
 import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 import { findYouthLeagueAndClub } from '../engine/careerEngine';
+import { computeLeagueLeaders } from '../engine/competitionEngine';
 
 export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
   const userClub = state.clubs.find((c) => c.id === state.player.clubId)!;
@@ -19,12 +20,18 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
   const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
   const activeYouthClubId = youthLeague ? youthMatch.youthClubId : undefined;
 
-  const leaguePlayers = state.aiPlayers.filter((p) => {
-    const c = clubsById.get(p.clubId);
-    return c?.leagueId === league.id;
+  const {
+    topScorers,
+    topAssisters,
+    userScorerRank,
+    userAssistRank,
+    userScorerEntry,
+    userAssistEntry,
+  } = computeLeagueLeaders(league, clubsById, state.aiPlayers, state.player, {
+    userYouthLeagueId: youthLeague?.id,
+    userYouthClubId: activeYouthClubId,
+    limit: 10,
   });
-  const topScorers = [...leaguePlayers].sort((a, b) => b.seasonStats.goals - a.seasonStats.goals).slice(0, 10);
-  const topAssisters = [...leaguePlayers].sort((a, b) => b.seasonStats.assists - a.seasonStats.assists).slice(0, 10);
 
   return (
     <div className="space-y-5">
@@ -186,29 +193,59 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-[#101829] border border-white/8 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-white mb-3">Golden Boot Race ({league.name})</h3>
-            <div className="space-y-2 text-xs">
+            <div className="space-y-1 text-xs">
               {topScorers.map((pl, idx) => (
-                <div key={pl.id} className="flex items-center justify-between py-1.5 border-b border-white/6 last:border-0">
-                  <span className="text-slate-200">
-                    {idx + 1}. {pl.name} <span className="text-slate-500">({clubsById.get(pl.clubId)?.shortName})</span>
+                <div
+                  key={pl.id}
+                  className={`flex items-center justify-between py-1.5 px-2 rounded border-b border-white/6 last:border-0 ${
+                    pl.isUser ? 'bg-emerald-950/40 text-emerald-300 font-semibold' : 'text-slate-200'
+                  }`}
+                >
+                  <span className="truncate pr-2">
+                    {idx + 1}. {pl.name} {pl.isUser && <span className="text-emerald-400">(You)</span>}{' '}
+                    <span className={pl.isUser ? 'text-emerald-400/75' : 'text-slate-500'}>({pl.clubShortName})</span>
                   </span>
-                  <span className="font-mono tabular-nums font-bold text-emerald-400">{pl.seasonStats.goals}</span>
+                  <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0">{pl.value}</span>
                 </div>
               ))}
+              {userScorerEntry && userScorerRank !== null && userScorerRank > topScorers.length && (
+                <div className="flex items-center justify-between py-1.5 px-2 mt-2 rounded bg-emerald-950/30 border border-emerald-500/20 text-emerald-300 font-semibold">
+                  <span className="truncate pr-2">
+                    {userScorerRank}. {userScorerEntry.name} <span className="text-emerald-400">(You)</span>{' '}
+                    <span className="text-emerald-400/75">({userScorerEntry.clubShortName})</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-emerald-400 shrink-0">{userScorerEntry.value}</span>
+                </div>
+              )}
             </div>
           </div>
 
           <div className="bg-[#101829] border border-white/8 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-white mb-3">Assist Leaders ({league.name})</h3>
-            <div className="space-y-2 text-xs">
+            <div className="space-y-1 text-xs">
               {topAssisters.map((pl, idx) => (
-                <div key={pl.id} className="flex items-center justify-between py-1.5 border-b border-white/6 last:border-0">
-                  <span className="text-slate-200">
-                    {idx + 1}. {pl.name} <span className="text-slate-500">({clubsById.get(pl.clubId)?.shortName})</span>
+                <div
+                  key={pl.id}
+                  className={`flex items-center justify-between py-1.5 px-2 rounded border-b border-white/6 last:border-0 ${
+                    pl.isUser ? 'bg-emerald-950/40 text-emerald-300 font-semibold' : 'text-slate-200'
+                  }`}
+                >
+                  <span className="truncate pr-2">
+                    {idx + 1}. {pl.name} {pl.isUser && <span className="text-emerald-400">(You)</span>}{' '}
+                    <span className={pl.isUser ? 'text-emerald-400/75' : 'text-slate-500'}>({pl.clubShortName})</span>
                   </span>
-                  <span className="font-mono tabular-nums font-bold text-white">{pl.seasonStats.assists}</span>
+                  <span className="font-mono tabular-nums font-bold text-white shrink-0">{pl.value}</span>
                 </div>
               ))}
+              {userAssistEntry && userAssistRank !== null && userAssistRank > topAssisters.length && (
+                <div className="flex items-center justify-between py-1.5 px-2 mt-2 rounded bg-emerald-950/30 border border-emerald-500/20 text-emerald-300 font-semibold">
+                  <span className="truncate pr-2">
+                    {userAssistRank}. {userAssistEntry.name} <span className="text-emerald-400">(You)</span>{' '}
+                    <span className="text-emerald-400/75">({userAssistEntry.clubShortName})</span>
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-white shrink-0">{userAssistEntry.value}</span>
+                </div>
+              )}
             </div>
           </div>
         </div>

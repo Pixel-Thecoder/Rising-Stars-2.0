@@ -5,8 +5,128 @@ import {
   Fixture,
   League,
   StandingRow,
+  UserPlayer,
 } from '../types/game';
 import { createRng, pick } from '../data/worldDatabase';
+
+export interface LeagueLeaderEntry {
+  id: string;
+  name: string;
+  clubId: string;
+  clubShortName: string;
+  value: number;
+  appearances: number;
+  isUser: boolean;
+}
+
+export function computeLeagueLeaders(
+  league: League,
+  clubsById: Map<string, Club>,
+  aiPlayers: AIPlayer[],
+  userPlayer?: UserPlayer,
+  options?: {
+    userYouthLeagueId?: string;
+    userYouthClubId?: string;
+    limit?: number;
+  }
+): {
+  topScorers: LeagueLeaderEntry[];
+  topAssisters: LeagueLeaderEntry[];
+  userScorerRank: number | null;
+  userAssistRank: number | null;
+  userScorerEntry: LeagueLeaderEntry | null;
+  userAssistEntry: LeagueLeaderEntry | null;
+} {
+  const limit = options?.limit ?? 10;
+  const leaguePlayers = aiPlayers.filter((p) => clubsById.get(p.clubId)?.leagueId === league.id);
+
+  const scorerEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => ({
+    id: p.id,
+    name: p.name,
+    clubId: p.clubId,
+    clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
+    value: p.seasonStats.goals,
+    appearances: p.seasonStats.appearances,
+    isUser: false,
+  }));
+
+  const assistEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => ({
+    id: p.id,
+    name: p.name,
+    clubId: p.clubId,
+    clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
+    value: p.seasonStats.assists,
+    appearances: p.seasonStats.appearances,
+    isUser: false,
+  }));
+
+  let userScorerEntry: LeagueLeaderEntry | null = null;
+  let userAssistEntry: LeagueLeaderEntry | null = null;
+
+  if (userPlayer) {
+    const userClub = clubsById.get(userPlayer.clubId);
+    const isYouthTier = userPlayer.squadTier !== 'First Team' && userPlayer.squadTier !== 'Reserve';
+    const hasYouthLeague = Boolean(options?.userYouthLeagueId);
+    const userMatchesThisLeague =
+      isYouthTier && hasYouthLeague
+        ? league.id === options!.userYouthLeagueId
+        : Boolean(userClub && !league.isYouth && userClub.leagueId === league.id);
+
+    if (userMatchesThisLeague) {
+      const stats = userPlayer.stats.currentSeasonClub;
+      const clubShort =
+        isYouthTier && hasYouthLeague
+          ? `${userClub?.shortName || 'CLB'} ${userPlayer.squadTier}`
+          : userClub?.shortName || 'CLB';
+      const entryClubId =
+        isYouthTier && hasYouthLeague && options?.userYouthClubId ? options.userYouthClubId : userPlayer.clubId;
+      userScorerEntry = {
+        id: userPlayer.id,
+        name: `${userPlayer.firstName} ${userPlayer.surname}`,
+        clubId: entryClubId,
+        clubShortName: clubShort,
+        value: stats.goals,
+        appearances: stats.appearances,
+        isUser: true,
+      };
+      userAssistEntry = {
+        id: userPlayer.id,
+        name: `${userPlayer.firstName} ${userPlayer.surname}`,
+        clubId: entryClubId,
+        clubShortName: clubShort,
+        value: stats.assists,
+        appearances: stats.appearances,
+        isUser: true,
+      };
+      scorerEntries.push(userScorerEntry);
+      assistEntries.push(userAssistEntry);
+    }
+  }
+
+  const sortEntries = (list: LeagueLeaderEntry[]) =>
+    list.sort((a, b) => {
+      if (b.value !== a.value) return b.value - a.value;
+      if (a.value > 0 && a.appearances !== b.appearances) return a.appearances - b.appearances;
+      if (a.value === 0 && b.appearances !== a.appearances) return b.appearances - a.appearances;
+      if (a.isUser !== b.isUser) return a.isUser ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+  sortEntries(scorerEntries);
+  sortEntries(assistEntries);
+
+  const userScorerIdx = scorerEntries.findIndex((e) => e.isUser);
+  const userAssistIdx = assistEntries.findIndex((e) => e.isUser);
+
+  return {
+    topScorers: scorerEntries.slice(0, limit),
+    topAssisters: assistEntries.slice(0, limit),
+    userScorerRank: userScorerIdx >= 0 ? userScorerIdx + 1 : null,
+    userAssistRank: userAssistIdx >= 0 ? userAssistIdx + 1 : null,
+    userScorerEntry,
+    userAssistEntry,
+  };
+}
 
 export function sortLeagueStandings(standings: StandingRow[]): StandingRow[] {
   return [...standings].sort((a, b) => {
@@ -101,8 +221,14 @@ export function simulateBackgroundFixture(
     if (gk && goalsConceded === 0) {
       gk.seasonStats.cleanSheets += 1;
     }
+    const outfield = squad.filter((p) => p.position !== 'GK');
     for (let g = 0; g < goalsScored; g++) {
-      const scorer = attackers.length > 0 ? pick(attackers, rng) : pick(squad, rng);
+      const defScorerRoll = rng() < 0.16 && outfield.length > 0;
+      const scorer = defScorerRoll
+        ? pick(outfield, rng)
+        : attackers.length > 0
+          ? pick(attackers, rng)
+          : pick(squad, rng);
       scorer.seasonStats.goals += 1;
       scorer.careerStats.goals += 1;
       if (rng() < 0.76) {

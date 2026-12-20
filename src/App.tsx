@@ -20,6 +20,7 @@ import {
   acceptTransferOffer,
   advanceCalendarDays,
   createNewCareer,
+  createRandomQuickStartConfig,
   generateSponsorshipIfEligible,
   NewCareerConfig,
   processMatchCompletion,
@@ -78,33 +79,6 @@ import {
   WorldRankingsView,
 } from './components/V10ProfileAndRankingsViews';
 
-const DEFAULT_QUICKSTART_CONFIG: NewCareerConfig = {
-  firstName: 'Jamie',
-  surname: 'Vance',
-  nationalityId: 'eng',
-  startingAge: 15,
-  hometown: 'Manchester',
-  primaryPosition: 'ST',
-  secondaryPosition: 'LW',
-  preferredFoot: 'Right',
-  heightCm: 176,
-  weightKg: 69,
-  playingStyle: 'Complete Forward',
-  archetype: 'Clinical Finisher',
-  shirtNumber: 19,
-  personality: 'Determined',
-  pathway: 'Academy Prospect',
-  difficulty: 'Normal',
-  appearance: {
-    skinTone: '#D6A37C',
-    hairStyle: 'Fade',
-    hairColor: '#2A1B12',
-    facialStyle: 'Clean',
-    eyeColor: '#2F241D',
-    bootColor: '#10B981',
-  },
-};
-
 export function App() {
   const [screen, setScreen] = useState<'title' | 'new-career' | 'playing'>('title');
   const [gameState, setGameState] = useState<GameState | null>(null);
@@ -155,7 +129,7 @@ export function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1' && screen === 'title' && !gameState) {
-      void startCareerWithConfig(DEFAULT_QUICKSTART_CONFIG);
+      void startCareerWithConfig(createRandomQuickStartConfig());
     }
   }, [gameState, screen, startCareerWithConfig]);
 
@@ -561,7 +535,7 @@ export function App() {
       <TitleScreen
         saveSlots={saveSlots}
         onStartNewCareer={() => setScreen('new-career')}
-        onQuickStart={() => void startCareerWithConfig(DEFAULT_QUICKSTART_CONFIG)}
+        onQuickStart={() => void startCareerWithConfig(createRandomQuickStartConfig())}
         onLoadSave={(id) => void handleLoadSave(id)}
         onDeleteSave={(id) => void handleDeleteSave(id)}
         onImportJson={(raw) => void handleImportJson(raw)}

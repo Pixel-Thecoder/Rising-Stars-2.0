@@ -1,13 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateFootballWorld } from '../data/worldDatabase';
-import { createNewCareer, advanceCalendarDays, processMatchCompletion, findYouthLeagueAndClub } from './careerEngine';
+import { createRng, generateFootballWorld } from '../data/worldDatabase';
+import {
+  createNewCareer,
+  createRandomQuickStartConfig,
+  computeSeasonalAwards,
+  advanceCalendarDays,
+  processMatchCompletion,
+  findYouthLeagueAndClub,
+} from './careerEngine';
+import { computeLeagueLeaders } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
 import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick } from './matchEngine';
 import { createInitialWorldCup, simulateWorldCupGroupStage, advanceWorldCupKnockoutRound } from './worldCupEngine';
 import { evaluatePostMatchInterview, applyInterviewResponses, declineInterview } from './interviewEngine';
 import { exportCareerJson, importCareerJson } from './saveEngine';
-import { Fixture } from '../types/game';
+import { Fixture, MatchSummary } from '../types/game';
 
 test('World database meets scale targets: 20+ countries, 40+ leagues, 600+ clubs, thousands of AI players', () => {
   const world = generateFootballWorld(2026, 424242);
@@ -671,5 +679,399 @@ test('Match engine produces realistic football scoring rates across 20 simulated
   assert.ok(userTeamGoals >= 16, `Expected user's team to score consistently over 20 games, got ${userTeamGoals}`);
   assert.ok(nonZeroMatches >= 14, `Expected most matches to produce goals, got ${nonZeroMatches}/20`);
 });
+
+test('computeLeagueLeaders includes the user player and handles ties accurately', () => {
+  const career = createNewCareer({
+    firstName: 'Jordan',
+    surname: 'Striker',
+    nationalityId: 'eng',
+    startingAge: 20,
+    hometown: 'Leeds',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 180,
+    weightKg: 74,
+    playingStyle: 'Poacher',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 9,
+    personality: 'Determined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  career.player.squadTier = 'First Team';
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const league = career.leagues.find((l) => l.id === userClub.leagueId)!;
+  const clubsById = new Map(career.clubs.map((c) => [c.id, c]));
+
+  // Force an exact tie at the top with fewer appearances for the user
+  const sameLeagueAI = career.aiPlayers.filter((p) => clubsById.get(p.clubId)?.leagueId === league.id);
+  for (const ai of sameLeagueAI) {
+    ai.seasonStats.goals = 0;
+    ai.seasonStats.assists = 0;
+    ai.seasonStats.appearances = 10;
+  }
+  sameLeagueAI[0].seasonStats.goals = 12;
+  sameLeagueAI[0].seasonStats.appearances = 12;
+  sameLeagueAI[1].seasonStats.assists = 9;
+  sameLeagueAI[1].seasonStats.appearances = 9;
+
+  career.player.stats.currentSeasonClub.goals = 12;
+  career.player.stats.currentSeasonClub.assists = 9;
+  career.player.stats.currentSeasonClub.appearances = 8;
+
+  const leaders = computeLeagueLeaders(league, clubsById, career.aiPlayers, career.player, { limit: 10 });
+  assert.equal(leaders.topScorers[0].isUser, true, 'User tied on goals with fewer apps should lead Golden Boot');
+  assert.equal(leaders.topScorers[0].value, 12);
+  assert.equal(leaders.topAssisters[0].isUser, true, 'User tied on assists with fewer apps should lead Assist Leaders');
+  assert.equal(leaders.userScorerRank, 1);
+  assert.equal(leaders.userAssistRank, 1);
+
+  // Even when tied on BOTH goals AND appearances, user should not be omitted
+  career.player.stats.currentSeasonClub.appearances = 12;
+  const tiedSameApps = computeLeagueLeaders(league, clubsById, career.aiPlayers, career.player, { limit: 10 });
+  assert.equal(tiedSameApps.topScorers[0].isUser, true, 'User tied identically with AI leader should appear at top');
+
+  // Youth-tier player in a nation without a domestic youth league should still appear in their club's league leaders
+  career.player.squadTier = 'U18';
+  const youthNoLeague = computeLeagueLeaders(league, clubsById, career.aiPlayers, career.player, { limit: 10 });
+  assert.equal(youthNoLeague.topScorers[0].isUser, true, 'Youth-tier user without a youth league should appear in club league leaders');
+});
+
+test('createRandomQuickStartConfig produces varied names, clubs, and base stats', () => {
+  const rng = createRng(987654);
+  const names = new Set<string>();
+  const clubIds = new Set<string>();
+  const statSignatures = new Set<string>();
+
+  for (let i = 0; i < 6; i++) {
+    const cfg = createRandomQuickStartConfig(rng);
+    const career = createNewCareer(cfg);
+    names.add(`${career.player.firstName} ${career.player.surname}`);
+    clubIds.add(career.player.clubId);
+    statSignatures.add(
+      `${career.player.ovr}:${career.player.attributes.technical.finishing}:${career.player.attributes.technical.shortPassing}:${career.player.attributes.physical.sprintSpeed}`
+    );
+  }
+
+  assert.ok(names.size >= 4, `Expected varied random player names, got ${names.size}`);
+  assert.ok(clubIds.size >= 4, `Expected varied random starting clubs, got ${clubIds.size}`);
+  assert.ok(statSignatures.size >= 4, `Expected varied base stat profiles, got ${statSignatures.size}`);
+});
+
+test('Live match passesCompleted stays realistic and never exceeds passesAttempted', () => {
+  const career = createNewCareer({
+    firstName: 'Alex',
+    surname: 'Passer',
+    nationalityId: 'esp',
+    startingAge: 19,
+    hometown: 'Madrid',
+    primaryPosition: 'CM',
+    preferredFoot: 'Right',
+    heightCm: 178,
+    weightKg: 72,
+    playingStyle: 'Central Playmaker',
+    archetype: 'Tempo Controller',
+    shirtNumber: 8,
+    personality: 'Disciplined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fixture = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fixture.homeClubId);
+  const away = career.clubs.find((c) => c.id === fixture.awayClubId);
+  let session = createLiveMatchSession(fixture, home, away, career.aiPlayers, career.player, 'home', 'Auto', 7777);
+
+  for (let t = 0; t < 40 && session.phase !== 'fulltime'; t++) {
+    session = advanceMatchTick(session, career.player, career.signatureMoves, career.decisionMemory);
+    assert.ok(
+      session.homeStats.passesCompleted <= session.homeStats.passesAttempted,
+      `Home passesCompleted (${session.homeStats.passesCompleted}) exceeded passesAttempted (${session.homeStats.passesAttempted}) at min ${session.minute}`
+    );
+    assert.ok(
+      session.awayStats.passesCompleted <= session.awayStats.passesAttempted,
+      `Away passesCompleted (${session.awayStats.passesCompleted}) exceeded passesAttempted (${session.awayStats.passesAttempted}) at min ${session.minute}`
+    );
+  }
+  assert.ok(session.homeStats.passesAttempted > 100, 'Expected realistic team pass volume');
+});
+
+test('computeSeasonalAwards awards Golden Shoe to leading user and credits AI club for Golden Boy', () => {
+  const career = createNewCareer({
+    firstName: 'Theo',
+    surname: 'Finisher',
+    nationalityId: 'fra',
+    startingAge: 21,
+    hometown: 'Lyon',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 182,
+    weightKg: 76,
+    playingStyle: 'Poacher',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 9,
+    personality: 'Ambitious',
+    pathway: 'Established Youth International',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const otherClub = career.clubs.find((c) => c.id !== userClub.id)!;
+  career.player.squadTier = 'First Team';
+  career.player.ovr = 72;
+  career.player.stats.currentSeasonClub.goals = 42;
+  career.player.stats.currentSeasonClub.assists = 11;
+  career.player.stats.currentSeasonClub.appearances = 32;
+  career.player.stats.currentSeasonClub.ratingSum = 256;
+
+  // Ensure an AI youth player beats user for Golden Boy and belongs to otherClub
+  const youngStar = career.aiPlayers.find((a) => a.age <= 21)!;
+  youngStar.ovr = 92;
+  youngStar.clubId = otherClub.id;
+  for (const ai of career.aiPlayers) {
+    if (ai.id !== youngStar.id) {
+      if (ai.age <= 21) ai.ovr = Math.min(ai.ovr, 80);
+      ai.seasonStats.goals = Math.min(ai.seasonStats.goals, 30);
+    }
+  }
+
+  const awards = computeSeasonalAwards(2026, career.player, userClub, career.clubs, career.aiPlayers);
+  const goldenShoe = awards.find((a) => a.awardName === 'Golden Shoe')!;
+  const goldenBoy = awards.find((a) => a.awardName === 'Golden Boy')!;
+
+  assert.equal(goldenShoe.isUser, true, 'User leading with 42 goals should win Golden Shoe');
+  assert.equal(goldenShoe.clubOrNation, userClub.name);
+  assert.equal(goldenBoy.isUser, false);
+  assert.equal(goldenBoy.clubOrNation, otherClub.name, 'AI Golden Boy winner should display their real club, not userClub');
+});
+
+test('processMatchCompletion counts clean sheet accurately when user nation is home team in International match', () => {
+  const career = createNewCareer({
+    firstName: 'Marcus',
+    surname: 'Keeper',
+    nationalityId: 'eng',
+    startingAge: 21,
+    hometown: 'London',
+    primaryPosition: 'GK',
+    preferredFoot: 'Right',
+    heightCm: 190,
+    weightKg: 84,
+    playingStyle: 'Shot-Stopper',
+    archetype: 'Commanding Keeper',
+    shirtNumber: 1,
+    personality: 'Disciplined',
+    pathway: 'Established Youth International',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  career.player.nationalTeamStatus.currentLevel = 'Senior';
+  const summary: MatchSummary = {
+    fixtureId: 'intl_cs_test',
+    competitionName: 'International Qualifier',
+    competitionType: 'International',
+    date: career.currentDate,
+    homeId: 'eng',
+    awayId: 'esp',
+    homeName: 'England',
+    awayName: 'Spain',
+    homeGoals: 2,
+    awayGoals: 0,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    winnerId: 'eng',
+    homeStats: { possession: 52, shots: 12, shotsOnTarget: 6, passesCompleted: 420, passesAttempted: 500, tackles: 14, interceptions: 10, saves: 4, fouls: 8, corners: 5, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 48, shots: 8, shotsOnTarget: 4, passesCompleted: 390, passesAttempted: 470, tackles: 12, interceptions: 9, saves: 4, fouls: 9, corners: 3, yellowCards: 2, redCards: 0 },
+    events: [],
+    userPerformance: {
+      started: true,
+      minutesPlayed: 90,
+      rating: 7.8,
+      goals: 0,
+      assists: 0,
+      shots: 0,
+      shotsOnTarget: 0,
+      passesCompleted: 26,
+      passesAttempted: 30,
+      keyPasses: 0,
+      tackles: 0,
+      interceptions: 0,
+      saves: 4,
+      yellowCard: false,
+      redCard: false,
+      potm: false,
+      userKeyMomentsTotal: 0,
+    },
+  };
+
+  const { state: after } = processMatchCompletion(career, summary);
+  assert.equal(after.player.stats.seniorInternational.cleanSheets, 1, 'Expected clean sheet when home nation wins 2-0');
+});
+
+test('Centre back receives shooting/header key moments and can shoot autonomously in matches', () => {
+  const career = createNewCareer({
+    firstName: 'Virgil',
+    surname: 'Stopper',
+    nationalityId: 'ned',
+    startingAge: 20,
+    hometown: 'Rotterdam',
+    primaryPosition: 'CB',
+    preferredFoot: 'Right',
+    heightCm: 192,
+    weightKg: 87,
+    playingStyle: 'Ball-Playing Defender',
+    archetype: 'Aerial Dominator',
+    shirtNumber: 4,
+    personality: 'Determined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  // 1. Key moments should surface real shooting/header choices for a CB
+  const mem = createInitialDecisionMemory();
+  let cbShootMoments = 0;
+  let cbHeaderShots = 0;
+  for (let i = 0; i < 60; i++) {
+    const moment = generateDynamicMatchKeyMoment(
+      career.player,
+      career.signatureMoves,
+      mem,
+      {
+        minute: 20 + (i % 50),
+        userGoalsFor: 0,
+        userGoalsAgainst: 0,
+        isImportantMatch: false,
+        possessionShare: 50,
+        oppStrength: 70,
+        teamTacticalStyle: 'Balanced',
+        teammateName: 'Teammate A',
+        secondaryTeammateName: 'Teammate B',
+        recentActionIds: [],
+      },
+      '0 - 0',
+      createRng(3000 + i * 97)
+    );
+    const shootChoice = moment.choices.find((c) => c.outcomeType === 'shoot');
+    if (shootChoice) {
+      cbShootMoments++;
+      if (shootChoice.primaryAttr === 'heading') cbHeaderShots++;
+    }
+  }
+  assert.ok(cbShootMoments >= 6, `Expected CB to receive shooting/header key moments, got ${cbShootMoments}/60`);
+  assert.ok(cbHeaderShots >= 1, `Expected CB to receive attacking corner header chances, got ${cbHeaderShots}`);
+
+  // 2. Autonomous matches should let a starting CB register shots & goals realistically
+  const fix = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fix.homeClubId);
+  const away = career.clubs.find((c) => c.id === fix.awayClubId);
+  career.player.coachTrust = 95;
+  career.player.squadTier = 'First Team';
+  let cbShots = 0;
+  for (let i = 0; i < 20; i++) {
+    const s = runCompleteAutoMatch(fix, home, away, career.aiPlayers, career.player, fix.awayClubId === career.player.clubId ? 'away' : 'home', 8000 + i * 43);
+    cbShots += s.userPerformance?.shots || 0;
+  }
+  assert.ok(cbShots >= 1, `Expected starting CB to register autonomous shots over 20 matches, got ${cbShots}`);
+});
+
+test('Underdog shooting key moments remain fairly scoreable (no impossible-goal lockout)', () => {
+  const career = createNewCareer({
+    firstName: 'Sam',
+    surname: 'Underdog',
+    nationalityId: 'eng',
+    startingAge: 18,
+    hometown: 'Bristol',
+    primaryPosition: 'CB',
+    preferredFoot: 'Right',
+    heightCm: 189,
+    weightKg: 82,
+    playingStyle: 'Stopper',
+    archetype: 'Aerial Dominator',
+    shirtNumber: 5,
+    personality: 'Determined',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  const fix = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fix.homeClubId);
+  const away = career.clubs.find((c) => c.id === fix.awayClubId);
+
+  let goals = 0;
+  for (let i = 0; i < 100; i++) {
+    const sess = createLiveMatchSession(fix, home, away, career.aiPlayers, career.player, 'home', 'Manual', 1000 + i * 37);
+    sess.awayStrength = 85; // Strong opponent vs youth CB
+    const resolved = resolveKeyMomentChoice(
+      sess,
+      {
+        id: 'dyn_sp_def_header',
+        label: 'Attack the cross with a powerful header on goal',
+        category: 'Attacking',
+        action: 'Corner header',
+        description: 'Leap above your marker.',
+        primaryAttr: 'heading',
+        difficultyMod: 4,
+        riskLevel: 'Medium',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'shoot',
+      },
+      career.player,
+      career.signatureMoves
+    );
+    goals += resolved.userPerf.goals;
+  }
+
+  assert.ok(goals >= 20, `Expected fair goal conversion (>=20/100) for CB corner headers vs strong opponent, got ${goals}/100`);
+});
+
+
 
 

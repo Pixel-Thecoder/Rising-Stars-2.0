@@ -484,7 +484,8 @@ export function getStartingClubForPathway(
   leagues: League[],
   countryId: string,
   pathway: string,
-  age: number
+  age: number,
+  rng?: () => number
 ): { club: Club; squadTier: 'U15' | 'U16' | 'U17' | 'U18' | 'U19' | 'U21' | 'Reserve' | 'First Team' } {
   const leagueById = new Map(leagues.map((l) => [l.id, l]));
   const domesticClubs = clubs.filter((c) => c.countryId === countryId);
@@ -498,29 +499,39 @@ export function getStartingClubForPathway(
   });
   const seniorLower = pool.filter((c) => (leagueById.get(c.leagueId)?.tier ?? 1) >= 3);
 
+  const pickOrFallback = (candidates: Club[], fallbackIdx: number): Club => {
+    if (candidates.length === 0) return youthClubs[0] || pool[0];
+    if (rng) return pick(candidates, rng);
+    return candidates[Math.min(Math.max(0, fallbackIdx), candidates.length - 1)] || pool[0];
+  };
+
   const defaultYouthTier = age <= 15 ? 'U15' : age === 16 ? 'U16' : age === 17 ? 'U17' : age === 18 ? 'U18' : age === 19 ? 'U19' : 'U21';
 
   if (pathway === 'Academy Prospect') {
-    const c = seniorTop[Math.min(4, Math.max(0, seniorTop.length - 1))] || youthClubs[0] || pool[0];
+    const academyPool = seniorTop.length > 0 ? seniorTop.slice(0, Math.min(12, seniorTop.length)) : youthClubs;
+    const c = pickOrFallback(academyPool, 4);
     return { club: c, squadTier: age <= 18 ? defaultYouthTier : 'Reserve' };
   }
   if (pathway === 'Established Youth International') {
-    const c = seniorTop[0] || pool[0];
+    const elitePool = seniorTop.slice(0, Math.min(6, seniorTop.length));
+    const c = pickOrFallback(elitePool, 0);
     return { club: c, squadTier: age <= 17 ? defaultYouthTier : age <= 19 ? 'U21' : 'First Team' };
   }
   if (pathway === 'Undiscovered Wonderkid') {
-    const c = seniorMid[0] || pool[0];
+    const c = pickOrFallback(seniorMid, 0);
     return { club: c, squadTier: age <= 16 ? defaultYouthTier : 'Reserve' };
   }
   if (pathway === 'Released Academy Player') {
-    const c = seniorLower[0] || seniorMid[seniorMid.length - 1] || pool[0];
+    const lowerPool = seniorLower.length > 0 ? seniorLower : seniorMid;
+    const c = pickOrFallback(lowerPool, 0);
     return { club: c, squadTier: age <= 16 ? 'U18' : 'Reserve' };
   }
   if (pathway === 'Semi-Professional Prospect') {
-    const c = seniorLower[seniorLower.length - 1] || seniorMid[seniorMid.length - 1] || pool[0];
+    const lowerPool = seniorLower.length > 0 ? seniorLower : seniorMid;
+    const c = pickOrFallback(lowerPool, lowerPool.length - 1);
     return { club: c, squadTier: age <= 16 ? 'U18' : 'First Team' };
   }
   // Local Talent
-  const c = seniorMid[Math.floor(seniorMid.length / 2)] || pool[0];
+  const c = pickOrFallback(seniorMid, Math.floor(seniorMid.length / 2));
   return { club: c, squadTier: age <= 17 ? defaultYouthTier : 'Reserve' };
 }

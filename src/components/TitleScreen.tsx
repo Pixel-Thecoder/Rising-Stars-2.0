@@ -35,6 +35,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (

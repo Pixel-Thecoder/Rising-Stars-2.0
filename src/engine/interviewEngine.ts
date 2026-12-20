@@ -350,7 +350,11 @@ export function evaluatePostMatchInterview(
   else if (player.reputation.media >= 65 && perf.rating >= 8.0) type = 'Press Conference';
   else if (player.age <= 17) type = 'Club Media Interview';
 
-  const opponent = summary.homeId === player.clubId ? summary.awayName : summary.homeName;
+  const isUserHome =
+    isInternational || isWorldCup
+      ? summary.homeName === player.nationality || summary.homeName.startsWith(`${player.nationality} `)
+      : summary.homeId === player.clubId;
+  const opponent = isUserHome ? summary.awayName : summary.homeName;
   const recentSet = new Set(askedQuestionIds.slice(-10));
 
   const matchingTemplates = QUESTION_TEMPLATES.filter((t) =>

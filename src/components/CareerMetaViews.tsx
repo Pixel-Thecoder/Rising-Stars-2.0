@@ -436,6 +436,7 @@ export const SettingsView: React.FC<{
                 if (typeof r.result === 'string') onImportJson(r.result);
               };
               r.readAsText(f);
+              e.target.value = '';
             }}
           />
         </div>

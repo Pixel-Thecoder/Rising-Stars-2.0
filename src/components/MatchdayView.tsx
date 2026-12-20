@@ -96,7 +96,19 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
 
   const homeClub = state.clubs.find((c) => c.id === fixture.homeClubId);
   const awayClub = state.clubs.find((c) => c.id === fixture.awayClubId);
-  const userSide: 'home' | 'away' = fixture.awayClubId === state.player.clubId ? 'away' : 'home';
+  const isIntlFixture =
+    fixture.competitionType === 'International' || fixture.competitionType === 'World Cup';
+  const userCountryId = isIntlFixture
+    ? state.countries.find((c) => c.name === state.player.nationality)?.id
+    : undefined;
+  const userSide: 'home' | 'away' =
+    isIntlFixture && userCountryId
+      ? fixture.awayClubId === userCountryId
+        ? 'away'
+        : 'home'
+      : fixture.awayClubId === state.player.clubId
+        ? 'away'
+        : 'home';
 
   const startMatch = () => {
     setStagedChoiceId(null);

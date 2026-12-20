@@ -1,5 +1,6 @@
 import {
   ActivePage,
+  AIPlayer,
   AwardRecord,
   Club,
   DifficultyLevel,
@@ -30,7 +31,7 @@ import {
   pick,
   randInt,
 } from '../data/worldDatabase';
-import { CUP_SEEDS } from '../data/countriesAndLeagues';
+import { ALL_COUNTRIES, CUP_SEEDS } from '../data/countriesAndLeagues';
 import {
   applySeasonalAgingAndDevelopment,
   calculateOverallRating,
@@ -80,18 +81,103 @@ export interface NewCareerConfig {
   pathway: StartingPathway;
   difficulty: DifficultyLevel;
   appearance: PlayerAppearance;
+  randomizeClub?: boolean;
+  randomizeBaseStats?: boolean;
+  seed?: number;
+}
+
+const QS_POSITIONS: Position[] = [
+  'ST', 'CF', 'LW', 'RW', 'CAM', 'CM', 'CDM', 'LM', 'RM', 'LB', 'RB', 'CB', 'GK',
+];
+const QS_PERSONALITIES: PersonalityType[] = [
+  'Professional', 'Ambitious', 'Confident', 'Quiet', 'Determined', 'Team-oriented', 'Competitive', 'Disciplined', 'Creative',
+];
+const QS_PATHWAYS: StartingPathway[] = [
+  'Academy Prospect', 'Local Talent', 'Undiscovered Wonderkid', 'Released Academy Player', 'Semi-Professional Prospect', 'Established Youth International',
+];
+const QS_SKIN_TONES = ['#F5D0B5', '#E2B18C', '#C68B59', '#9C6B49', '#6B442A', '#4A2C18'];
+const QS_HAIR_COLORS = ['#181412', '#3B281B', '#7A5438', '#C59A4D', '#8C3B2B', '#D1D5DB'];
+const QS_HAIR_STYLES: PlayerAppearance['hairStyle'][] = ['Short', 'Fade', 'Curly', 'Long', 'Buzz', 'Braids', 'Slick'];
+const QS_FACIAL_STYLES: PlayerAppearance['facialStyle'][] = ['Clean', 'Clean', 'Stubble'];
+const QS_EYE_COLORS = ['#2F241D', '#4A3728', '#2C5282', '#2F855A', '#5F4B32'];
+const QS_BOOT_COLORS = ['#10B981', '#F59E0B', '#EF4444', '#3B82F6', '#F8FAFC', '#EC4899'];
+
+const QS_STYLES_BY_POS: Record<Position, { styles: string[]; archetypes: string[]; secondaries: Position[]; minH: number; maxH: number }> = {
+  GK: { styles: ['Shot-Stopper', 'Sweeper Keeper'], archetypes: ['Commanding Keeper', 'Reflex Specialist'], secondaries: [], minH: 184, maxH: 196 },
+  CB: { styles: ['Ball-Playing Defender', 'Stopper'], archetypes: ['Defensive Anchor', 'Aerial Dominator'], secondaries: ['CDM', 'RB', 'LB'], minH: 181, maxH: 194 },
+  LB: { styles: ['Attacking Fullback', 'Inverted Fullback'], archetypes: ['Tireless Engine', 'Overlapping Creator'], secondaries: ['LWB', 'LM', 'CB'], minH: 171, maxH: 182 },
+  RB: { styles: ['Attacking Fullback', 'Inverted Fullback'], archetypes: ['Tireless Engine', 'Overlapping Creator'], secondaries: ['RWB', 'RM', 'CB'], minH: 171, maxH: 182 },
+  LWB: { styles: ['Wing-Back'], archetypes: ['Wide Engine'], secondaries: ['LB', 'LM'], minH: 171, maxH: 182 },
+  RWB: { styles: ['Wing-Back'], archetypes: ['Wide Engine'], secondaries: ['RB', 'RM'], minH: 171, maxH: 182 },
+  CDM: { styles: ['Deep-Lying Playmaker', 'Ball-Winning Midfielder'], archetypes: ['Midfield Shield', 'Tempo Controller'], secondaries: ['CM', 'CB'], minH: 174, maxH: 188 },
+  CM: { styles: ['Box-to-Box', 'Central Playmaker'], archetypes: ['Midfield Engine', 'Complete Midfielder'], secondaries: ['CAM', 'CDM'], minH: 172, maxH: 185 },
+  CAM: { styles: ['Advanced Playmaker', 'Shadow Striker'], archetypes: ['Creative Maestro', 'Pocket Threat'], secondaries: ['CM', 'LW', 'RW'], minH: 168, maxH: 181 },
+  LM: { styles: ['Wide Playmaker', 'Traditional Winger'], archetypes: ['Chance Creator', 'Direct Runner'], secondaries: ['LW', 'CM'], minH: 169, maxH: 181 },
+  RM: { styles: ['Wide Playmaker', 'Traditional Winger'], archetypes: ['Chance Creator', 'Direct Runner'], secondaries: ['RW', 'CM'], minH: 169, maxH: 181 },
+  LW: { styles: ['Inside Forward', 'Inverted Winger'], archetypes: ['Flair Dribbler', 'Cut-Inside Finisher'], secondaries: ['RW', 'ST', 'LM'], minH: 168, maxH: 182 },
+  RW: { styles: ['Inside Forward', 'Inverted Winger'], archetypes: ['Flair Dribbler', 'Cut-Inside Finisher'], secondaries: ['LW', 'ST', 'RM'], minH: 168, maxH: 182 },
+  ST: { styles: ['Complete Forward', 'Poacher', 'Pressing Forward'], archetypes: ['Clinical Finisher', 'Dynamic Striker'], secondaries: ['CF', 'LW', 'RW'], minH: 173, maxH: 190 },
+  CF: { styles: ['False Nine', 'Second Striker'], archetypes: ['Link-Up Forward', 'Clinical Finisher'], secondaries: ['ST', 'CAM'], minH: 172, maxH: 186 },
+};
+
+export function createRandomQuickStartConfig(rng: () => number = Math.random): NewCareerConfig {
+  const country = pick(ALL_COUNTRIES, rng);
+  const firstName = pick(country.firstNames, rng);
+  const surname = pick(country.surnames, rng);
+  const hometown = pick(country.hometowns, rng);
+  const primaryPosition = pick(QS_POSITIONS, rng);
+  const posMeta = QS_STYLES_BY_POS[primaryPosition];
+  const secondaryPosition =
+    posMeta.secondaries.length > 0 && rng() < 0.78 ? pick(posMeta.secondaries, rng) : undefined;
+  const preferredFoot: PreferredFoot = rng() < 0.62 ? 'Right' : rng() < 0.88 ? 'Left' : 'Both';
+  const heightCm = randInt(posMeta.minH, posMeta.maxH, rng);
+  const weightKg = Math.round(heightCm - 107 + randInt(-3, 5, rng));
+  const shirtNumber = primaryPosition === 'GK' ? pick([1, 13, 22, 25, 31], rng) : randInt(2, 47, rng);
+
+  return {
+    firstName,
+    surname,
+    nationalityId: country.id,
+    startingAge: 15,
+    hometown,
+    primaryPosition,
+    secondaryPosition,
+    preferredFoot,
+    heightCm,
+    weightKg,
+    playingStyle: pick(posMeta.styles, rng),
+    archetype: pick(posMeta.archetypes, rng),
+    shirtNumber,
+    personality: pick(QS_PERSONALITIES, rng),
+    pathway: pick(QS_PATHWAYS, rng),
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: pick(QS_SKIN_TONES, rng),
+      hairStyle: pick(QS_HAIR_STYLES, rng),
+      hairColor: pick(QS_HAIR_COLORS, rng),
+      facialStyle: pick(QS_FACIAL_STYLES, rng),
+      eyeColor: pick(QS_EYE_COLORS, rng),
+      bootColor: pick(QS_BOOT_COLORS, rng),
+    },
+    randomizeClub: true,
+    randomizeBaseStats: true,
+    seed: Math.floor(rng() * 1000000000) + 1,
+  };
 }
 
 export function createNewCareer(config: NewCareerConfig): GameState {
   const seasonYear = 2026;
-  const world = generateFootballWorld(seasonYear, Date.now() % 1000000);
+  const baseSeed = config.seed ?? Date.now();
+  const world = generateFootballWorld(seasonYear, baseSeed % 1000000);
+  const rng = createRng(baseSeed);
   const country = world.countries.find((c) => c.id === config.nationalityId) || world.countries[0];
   const { club: startingClub, squadTier } = getStartingClubForPathway(
     world.clubs,
     world.leagues,
     country.id,
     config.pathway,
-    config.startingAge
+    config.startingAge,
+    config.randomizeClub ? rng : undefined
   );
 
   const prof = getPathwayProfile(config.pathway, config.startingAge);
@@ -100,10 +186,10 @@ export function createNewCareer(config: NewCareerConfig): GameState {
     config.secondaryPosition,
     config.pathway,
     config.startingAge,
-    config.personality
+    config.personality,
+    config.randomizeBaseStats ? rng : undefined
   );
   const ovr = calculateOverallRating(attrs, config.primaryPosition);
-  const rng = createRng(Date.now());
   const truePotential = randInt(prof.potMin, prof.potMax, rng);
   const dobYear = seasonYear - config.startingAge;
 
@@ -712,7 +798,9 @@ export function processMatchCompletion(
       if (perf.redCard) bucket.redCards += 1;
       bucket.ratingSum += perf.rating;
       if (perf.potm) bucket.potmAwards += 1;
-      const userGoalsConceded = summary.homeId === p.clubId ? summary.awayGoals : summary.homeGoals;
+      const userCountryId = isIntl ? state.countries.find((c) => c.name === p.nationality)?.id : undefined;
+      const isUserHome = isIntl && userCountryId ? summary.homeId === userCountryId : summary.homeId === p.clubId;
+      const userGoalsConceded = isUserHome ? summary.awayGoals : summary.homeGoals;
       if (userGoalsConceded === 0) bucket.cleanSheets += 1;
     };
 
@@ -792,12 +880,15 @@ export function processMatchCompletion(
     const sigFeedback = evaluateSignatureMovesAfterMatch(p, state.signatureMoves, summary, summary.date);
     for (const msg of sigFeedback) {
       milestoneMsgs.push(msg);
+      const userCountryId = isIntl ? state.countries.find((c) => c.name === p.nationality)?.id : undefined;
+      const isUserHome = isIntl && userCountryId ? summary.homeId === userCountryId : summary.homeId === p.clubId;
+      const oppName = isUserHome ? summary.awayName : summary.homeName;
       state.news.unshift({
         id: `news_sig_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
         date: summary.date,
         category: 'Club',
         headline: `${p.firstName} ${p.surname}: ${msg}`,
-        body: `Consistent matchday execution against ${summary.homeId === p.clubId ? summary.awayName : summary.homeName} elevated ${p.firstName}'s signature repertoire.`,
+        body: `Consistent matchday execution against ${oppName} elevated ${p.firstName}'s signature repertoire.`,
         isUserRelated: true,
       });
     }
@@ -882,6 +973,80 @@ export function processMatchCompletion(
   return { state: { ...state }, milestoneMsgs };
 }
 
+export function computeSeasonalAwards(
+  season: number,
+  p: UserPlayer,
+  userClub: Club,
+  clubs: Club[],
+  aiPlayers: AIPlayer[]
+): AwardRecord[] {
+  const sClub = p.stats.currentSeasonClub;
+  const avgRat = sClub.appearances > 0 ? Number((sClub.ratingSum / sClub.appearances).toFixed(2)) : 0;
+
+  const topScorer = [...aiPlayers].sort((a, b) => {
+    if (b.seasonStats.goals !== a.seasonStats.goals) return b.seasonStats.goals - a.seasonStats.goals;
+    return a.seasonStats.appearances - b.seasonStats.appearances;
+  })[0];
+
+  const ballonScore = (ovr: number, g: number, a: number) => ovr * 2 + g * 1.4 + a;
+  const bestStar = [...aiPlayers].sort(
+    (a, b) =>
+      ballonScore(b.ovr, b.seasonStats.goals, b.seasonStats.assists) -
+      ballonScore(a.ovr, a.seasonStats.goals, a.seasonStats.assists)
+  )[0];
+  const bestYouth = [...aiPlayers].filter((a) => a.age <= 21).sort((a, b) => b.ovr - a.ovr)[0];
+
+  const userBallonScore = ballonScore(p.ovr, sClub.goals, sClub.assists);
+  const bestStarScore = bestStar
+    ? ballonScore(bestStar.ovr, bestStar.seasonStats.goals, bestStar.seasonStats.assists)
+    : 190;
+  const userWinsBallon = p.squadTier === 'First Team' && userBallonScore >= bestStarScore;
+
+  const userWinsGoldenBoy = p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78);
+  const bestYouthClubName = clubs.find((c) => c.id === bestYouth?.clubId)?.name || 'Top Academy';
+
+  const topAiGoals = topScorer?.seasonStats.goals ?? 0;
+  const userWinsGoldenShoe =
+    p.squadTier === 'First Team' &&
+    sClub.goals > 0 &&
+    (sClub.goals > topAiGoals ||
+      (sClub.goals === topAiGoals && sClub.appearances <= (topScorer?.seasonStats.appearances ?? Number.MAX_SAFE_INTEGER)));
+
+  return [
+    {
+      season,
+      awardName: "Ballon d'Or",
+      winnerId: userWinsBallon ? p.id : bestStar?.id || 'ai_1',
+      winnerName: userWinsBallon ? `${p.firstName} ${p.surname}` : bestStar?.name || 'Star Player',
+      clubOrNation: userWinsBallon ? userClub.name : clubs.find((c) => c.id === bestStar?.clubId)?.name || 'Top Club',
+      isUser: userWinsBallon,
+      statsLine: userWinsBallon
+        ? `${sClub.goals}G ${sClub.assists}A · ${avgRat} Avg`
+        : `${bestStar?.seasonStats.goals || 0}G ${bestStar?.seasonStats.assists || 0}A`,
+    },
+    {
+      season,
+      awardName: 'Golden Boy',
+      winnerId: userWinsGoldenBoy ? p.id : bestYouth?.id || 'ai_2',
+      winnerName: userWinsGoldenBoy ? `${p.firstName} ${p.surname}` : bestYouth?.name || 'Youth Star',
+      clubOrNation: userWinsGoldenBoy ? userClub.name : bestYouthClubName,
+      isUser: userWinsGoldenBoy,
+      statsLine: `Age ${userWinsGoldenBoy ? p.age : bestYouth?.age || 19}`,
+    },
+    {
+      season,
+      awardName: 'Golden Shoe',
+      winnerId: userWinsGoldenShoe ? p.id : topScorer?.id || 'ai_3',
+      winnerName: userWinsGoldenShoe ? `${p.firstName} ${p.surname}` : topScorer?.name || 'Top Striker',
+      clubOrNation: userWinsGoldenShoe
+        ? userClub.name
+        : clubs.find((c) => c.id === topScorer?.clubId)?.name || 'League Leader',
+      isUser: userWinsGoldenShoe,
+      statsLine: `${userWinsGoldenShoe ? sClub.goals : topAiGoals} goals`,
+    },
+  ];
+}
+
 function processSeasonTransition(state: GameState, rng: () => number): string[] {
   const msgs: string[] = [];
   const p = state.player;
@@ -904,41 +1069,7 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
   });
 
   // Compute Seasonal Individual Awards (Ballon d'Or, Golden Boy, European Golden Shoe)
-  const topScorer = [...state.aiPlayers].sort((a, b) => b.seasonStats.goals - a.seasonStats.goals)[0];
-  const bestStar = [...state.aiPlayers].sort((a, b) => b.ovr * 2 + b.seasonStats.goals - (a.ovr * 2 + a.seasonStats.goals))[0];
-  const bestYouth = [...state.aiPlayers].filter((a) => a.age <= 21).sort((a, b) => b.ovr - a.ovr)[0];
-
-  const userBallonScore = p.ovr * 2 + sClub.goals * 1.4 + sClub.assists;
-  const userWinsBallon = p.squadTier === 'First Team' && userBallonScore > (bestStar ? bestStar.ovr * 2 + bestStar.seasonStats.goals : 190);
-  const awards: AwardRecord[] = [
-    {
-      season: state.season,
-      awardName: "Ballon d'Or",
-      winnerId: userWinsBallon ? p.id : bestStar?.id || 'ai_1',
-      winnerName: userWinsBallon ? `${p.firstName} ${p.surname}` : bestStar?.name || 'Star Player',
-      clubOrNation: userWinsBallon ? userClub.name : state.clubs.find((c) => c.id === bestStar?.clubId)?.name || 'Top Club',
-      isUser: userWinsBallon,
-      statsLine: userWinsBallon ? `${sClub.goals}G ${sClub.assists}A · ${avgRat} Avg` : `${bestStar?.seasonStats.goals || 24}G ${bestStar?.seasonStats.assists || 9}A`,
-    },
-    {
-      season: state.season,
-      awardName: 'Golden Boy',
-      winnerId: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78) ? p.id : bestYouth?.id || 'ai_2',
-      winnerName: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78) ? `${p.firstName} ${p.surname}` : bestYouth?.name || 'Youth Star',
-      clubOrNation: userClub.name,
-      isUser: p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78),
-      statsLine: `Age ${p.age <= 21 ? p.age : bestYouth?.age || 19}`,
-    },
-    {
-      season: state.season,
-      awardName: 'Golden Shoe',
-      winnerId: topScorer?.id || 'ai_3',
-      winnerName: topScorer?.name || 'Top Striker',
-      clubOrNation: state.clubs.find((c) => c.id === topScorer?.clubId)?.name || 'League Leader',
-      isUser: false,
-      statsLine: `${topScorer?.seasonStats.goals || 28} goals`,
-    },
-  ];
+  const awards = computeSeasonalAwards(state.season, p, userClub, state.clubs, state.aiPlayers);
   state.awardsHistory.unshift(...awards);
 
   // Age user & AI world, evolve AI clubs & new youth intake
@@ -1014,7 +1145,10 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
   p.contract.yearsRemaining = Math.max(0, p.contract.yearsRemaining - 1);
   if (p.contract.isLoan && p.contract.parentClubId && p.contract.loanEndSeason && state.season >= p.contract.loanEndSeason) {
     p.clubId = p.contract.parentClubId;
+    p.contract.clubId = p.contract.parentClubId;
     p.contract.isLoan = false;
+    p.contract.parentClubId = undefined;
+    p.contract.loanEndSeason = undefined;
     msgs.push('Loan spell concluded; returned to parent club.');
   }
 
