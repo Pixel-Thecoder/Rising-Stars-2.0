@@ -1,13 +1,19 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Confederation, Fixture, GameState } from '../types/game';
 import wcHero from '../assets/images/worldcup_trophy_hero_1797514441001.jpg';
-import { sortGroupTeams } from '../engine/worldCupEngine';
-import { Trophy, PlayCircle, FastForward } from 'lucide-react';
+import {
+  canSimulateWorldCupStage,
+  createInitialWorldCup,
+  getUpcomingWorldCupEditions,
+  sortGroupTeams,
+} from '../engine/worldCupEngine';
+import { Trophy, PlayCircle, FastForward, Calendar, Lock } from 'lucide-react';
 
 interface WorldCupViewProps {
   state: GameState;
   onSimulateGroupStage: () => void;
   onAdvanceKnockout: () => void;
+  onAdvanceNextEdition: () => void;
   onPlayWorldCupMatch: (fixture: Fixture) => void;
 }
 
@@ -15,27 +21,48 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
   state,
   onSimulateGroupStage,
   onAdvanceKnockout,
+  onAdvanceNextEdition,
   onPlayWorldCupMatch,
 }) => {
-  const [tab, setTab] = useState<'groups' | 'knockout' | 'qualification' | 'awards'>('groups');
+  const activeWc = state.worldCup;
+  const upcomingEditions = useMemo(
+    () => getUpcomingWorldCupEditions(activeWc.year, 3),
+    [activeWc.year]
+  );
+  const [selectedYear, setSelectedYear] = useState<number>(activeWc.year);
+  const [tab, setTab] = useState<'groups' | 'fixtures' | 'knockout' | 'qualification' | 'awards'>('groups');
   const [confFilter, setConfFilter] = useState<Confederation>('UEFA');
-  const wc = state.worldCup;
+  const [groupFilter, setGroupFilter] = useState<string>('ALL');
+
+  const isPreview = selectedYear !== activeWc.year;
+  const wc = useMemo(() => {
+    if (!isPreview) return activeWc;
+    return createInitialWorldCup(state.countries, selectedYear, state.settings.worldCupFormat);
+  }, [activeWc, isPreview, selectedYear, state.countries, state.settings.worldCupFormat]);
 
   const userCountry = state.countries.find((c) => c.name === state.player.nationality);
   const userInWC = userCountry ? wc.teams.some((t) => t.countryId === userCountry.id) : false;
 
-  const nextUserWcGroupMatch = userCountry
+  const nextUserWcGroupMatch = !isPreview && userCountry
     ? wc.groupMatches.find((m) => !m.played && (m.homeId === userCountry.id || m.awayId === userCountry.id))
     : undefined;
 
-  const nextUserWcKoMatch = userCountry
+  const nextUserWcKoMatch = !isPreview && userCountry
     ? wc.knockoutMatches.find((m) => !m.played && (m.homeId === userCountry.id || m.awayId === userCountry.id))
     : undefined;
 
   const activeUserWcMatch = nextUserWcGroupMatch || nextUserWcKoMatch;
+  const wcStageGate = canSimulateWorldCupStage(activeWc, state.currentDate);
+  const userWcMatchUnlocked = Boolean(
+    activeUserWcMatch && (!activeUserWcMatch.date || state.currentDate >= activeUserWcMatch.date)
+  );
 
   const groupLetters = Array.from(new Set(wc.teams.map((t) => t.group))).sort();
   const koStages = Array.from(new Set(wc.knockoutMatches.map((m) => m.stage)));
+  const filteredFixtures =
+    groupFilter === 'ALL'
+      ? wc.groupMatches
+      : wc.groupMatches.filter((m) => m.group === groupFilter);
 
   const handleLaunchUserWcMatch = () => {
     if (!activeUserWcMatch) return;
@@ -44,7 +71,7 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
       competitionId: `wc_${wc.year}`,
       competitionName: `FIFA World Cup ${wc.year} (${activeUserWcMatch.stage})`,
       competitionType: 'World Cup',
-      date: state.currentDate,
+      date: activeUserWcMatch.date || state.currentDate,
       homeClubId: activeUserWcMatch.homeId,
       awayClubId: activeUserWcMatch.awayId,
       homeName: activeUserWcMatch.homeName,
@@ -54,8 +81,56 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
     });
   };
 
+  const handleAdvanceAndFocusNext = () => {
+    const nextYear = activeWc.year + 4;
+    onAdvanceNextEdition();
+    setSelectedYear(nextYear);
+    setTab('groups');
+  };
+
   return (
     <div className="space-y-6">
+      {/* Edition Switcher: Active + Next World Cup Editions */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {upcomingEditions.map((ed) => {
+          const isSelected = selectedYear === ed.year;
+          const isCurrent = ed.year === activeWc.year;
+          return (
+            <button
+              key={ed.year}
+              type="button"
+              onClick={() => {
+                setSelectedYear(ed.year);
+                setGroupFilter('ALL');
+              }}
+              className={`text-left p-4 rounded-xl border transition-colors cursor-pointer ${
+                isSelected
+                  ? 'bg-emerald-950/35 border-emerald-500/60'
+                  : 'bg-[#101829] border-white/8 hover:border-white/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-bold text-white">World Cup {ed.year}</span>
+                <span
+                  className={`text-[10px] font-semibold uppercase tracking-wide ${
+                    isCurrent
+                      ? 'text-emerald-400'
+                      : 'text-sky-400'
+                  }`}
+                >
+                  {isCurrent ? activeWc.phase : 'Upcoming'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-300 mt-1">{ed.host}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                <Calendar className="w-3 h-3" />
+                {ed.dateWindow}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Hero Banner */}
       <div className="relative rounded-xl overflow-hidden border border-white/10 bg-[#101829]">
         <img
@@ -68,54 +143,99 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
         <div className="absolute inset-0 p-6 flex flex-col justify-between">
           <div>
             <p className="text-xs font-medium text-emerald-400">
-              {wc.format} Format · Host: {wc.hostCountry} · Phase: {wc.phase}
+              {wc.format} Format · Host: {wc.hostCountry} · {isPreview ? 'Upcoming Edition Preview' : `Phase: ${wc.phase}`}
             </p>
             <h2 className="text-2xl sm:text-3xl font-bold text-white mt-1">
               FIFA World Cup {wc.year}
             </h2>
             <p className="text-xs text-slate-300 mt-1">
-              {userInWC
-                ? `${userCountry?.flag} ${userCountry?.name} are competing in the tournament.`
-                : `${userCountry?.name || 'Your nation'} status: tracking global competition.`}
+              {isPreview
+                ? `Projected draw and scheduled fixtures for ${wc.year} (${wc.hostCountry}). Finish ${activeWc.year} to advance here.`
+                : userInWC
+                  ? `${userCountry?.flag} ${userCountry?.name} are competing in the tournament.`
+                  : `${userCountry?.name || 'Your nation'} status: tracking global competition.`}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {activeUserWcMatch && state.player.nationalTeamStatus.currentLevel === 'Senior' && (
+            {!isPreview && activeUserWcMatch && state.player.nationalTeamStatus.currentLevel === 'Senior' && (
               <button
                 type="button"
+                disabled={!userWcMatchUnlocked}
+                title={
+                  userWcMatchUnlocked
+                    ? undefined
+                    : `Scheduled for ${activeUserWcMatch.date} — advance the calendar to play.`
+                }
                 onClick={handleLaunchUserWcMatch}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
               >
-                <PlayCircle className="w-4 h-4" />
-                Play {activeUserWcMatch.homeName} vs {activeUserWcMatch.awayName}
+                {userWcMatchUnlocked ? <PlayCircle className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+                {userWcMatchUnlocked
+                  ? `Play ${activeUserWcMatch.homeName} vs ${activeUserWcMatch.awayName}`
+                  : `Match unlocks ${activeUserWcMatch.date}`}
               </button>
             )}
-            {wc.phase === 'GroupStage' && (
+            {!isPreview && wc.phase === 'GroupStage' && (
               <button
                 type="button"
+                disabled={!wcStageGate.allowed}
+                title={
+                  wcStageGate.allowed
+                    ? undefined
+                    : `Cannot simulate yet — group stage concludes on ${wcStageGate.unlockDate}.`
+                }
                 onClick={onSimulateGroupStage}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
               >
-                <FastForward className="w-4 h-4" />
-                Simulate Group Stage & Draw R32
+                {wcStageGate.allowed ? <FastForward className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+                {wcStageGate.allowed
+                  ? `Simulate Group Stage & Draw ${wc.format === '32-Team' ? 'R16' : 'R32'}`
+                  : `Locked until ${wcStageGate.unlockDate}`}
               </button>
             )}
-            {wc.phase === 'Knockout' && (
+            {!isPreview && wc.phase === 'Knockout' && (
               <button
                 type="button"
+                disabled={!wcStageGate.allowed}
+                title={
+                  wcStageGate.allowed
+                    ? undefined
+                    : `Cannot simulate yet — next knockout round date is ${wcStageGate.unlockDate}.`
+                }
                 onClick={onAdvanceKnockout}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
               >
-                <FastForward className="w-4 h-4" />
-                Simulate Next Knockout Round
+                {wcStageGate.allowed ? <FastForward className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+                {wcStageGate.allowed
+                  ? 'Simulate Next Knockout Round'
+                  : `Locked until ${wcStageGate.unlockDate}`}
               </button>
             )}
-            {wc.phase === 'Completed' && wc.championName && (
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold">
-                <Trophy className="w-4 h-4" />
-                Champions: {wc.championName}
-              </div>
+            {!isPreview && wc.phase === 'Completed' && wc.championName && (
+              <>
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold">
+                  <Trophy className="w-4 h-4" />
+                  Champions: {wc.championName}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAdvanceAndFocusNext}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <FastForward className="w-4 h-4" />
+                  Advance to World Cup {activeWc.year + 4}
+                </button>
+              </>
+            )}
+            {isPreview && (
+              <button
+                type="button"
+                onClick={() => setSelectedYear(activeWc.year)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-white text-xs font-semibold cursor-pointer"
+              >
+                Return to Active {activeWc.year} Edition
+              </button>
             )}
           </div>
         </div>
@@ -125,6 +245,7 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
       <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#101829] border border-white/10 w-fit">
         {[
           { id: 'groups', label: `Groups (${groupLetters.length})` },
+          { id: 'fixtures', label: `Fixtures (${wc.groupMatches.length})` },
           { id: 'knockout', label: 'Knockout Bracket' },
           { id: 'qualification', label: 'Regional Qualification' },
           { id: 'awards', label: 'Awards & History' },
@@ -190,11 +311,54 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
         </div>
       )}
 
+      {tab === 'fixtures' && (
+        <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-white">
+              World Cup {wc.year} Group Fixtures ({wc.hostCountry})
+            </h3>
+            <select
+              aria-label="Filter World Cup group fixtures"
+              value={groupFilter}
+              onChange={(e) => setGroupFilter(e.target.value)}
+              className="px-3 py-1.5 rounded-lg bg-[#080E1A] border border-white/10 text-xs text-white"
+            >
+              <option value="ALL">All Groups</option>
+              {groupLetters.map((g) => (
+                <option key={g} value={g}>Group {g}</option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[520px] overflow-y-auto pr-1">
+            {filteredFixtures.map((m) => (
+              <div
+                key={m.id}
+                className="p-3 rounded-lg bg-[#080E1A] border border-white/6 text-xs space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Group {m.group}</span>
+                  <span className="font-mono tabular-nums">{m.date || `${wc.year}-06`}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate flex-1 text-slate-100">{m.homeFlag} {m.homeName}</span>
+                  <span className="font-mono tabular-nums font-bold text-emerald-400 px-1.5">
+                    {m.played ? `${m.homeGoals} - ${m.awayGoals}` : 'vs'}
+                  </span>
+                  <span className="truncate flex-1 text-right text-slate-100">{m.awayName} {m.awayFlag}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {tab === 'knockout' && (
         <div className="space-y-5">
           {wc.knockoutMatches.length === 0 ? (
             <div className="bg-[#101829] border border-white/8 rounded-xl p-6 text-sm text-slate-400">
-              Complete or simulate the Group Stage to seed the Round of 32 knockout bracket.
+              {isPreview
+                ? `Knockout bracket for World Cup ${wc.year} unlocks once that edition reaches the knockout stage.`
+                : `Complete or simulate the Group Stage to seed the ${wc.format === '32-Team' ? 'Round of 16' : 'Round of 32'} knockout bracket.`}
             </div>
           ) : (
             koStages.map((stage) => {
@@ -217,6 +381,9 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                     {matches.map((m) => (
                       <div key={m.id} className="p-3 rounded-lg bg-[#080E1A] border border-white/6 text-xs space-y-1.5">
+                        {m.date && (
+                          <p className="text-[10px] font-mono tabular-nums text-slate-500">{m.date}</p>
+                        )}
                         <div className="flex items-center justify-between">
                           <span className={m.winnerId === m.homeId ? 'font-bold text-emerald-300' : 'text-slate-200'}>
                             {m.homeFlag} {m.homeName}
@@ -298,7 +465,7 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
             <h3 className="text-sm font-semibold text-white">{wc.year} Tournament Awards</h3>
-            {wc.awards ? (
+            {!isPreview && wc.awards ? (
               <div className="space-y-2.5 text-xs">
                 <div className="flex justify-between p-3 rounded-lg bg-[#080E1A]">
                   <span className="text-slate-400">Golden Ball</span>
@@ -328,8 +495,11 @@ export const WorldCupView: React.FC<WorldCupViewProps> = ({
               <p className="text-xs text-slate-400">Completed editions from your career timeline will appear here.</p>
             ) : (
               state.worldCupHistory.map((h) => (
-                <div key={h.year} className="p-3 rounded-lg bg-[#080E1A] text-xs flex justify-between">
-                  <span className="font-semibold text-white">{h.year} · {h.champion}</span>
+                <div key={h.year} className="p-3 rounded-lg bg-[#080E1A] text-xs flex justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-white">{h.year} · {h.champion}</p>
+                    <p className="text-slate-500 mt-0.5">Runner-up: {h.runnerUp}</p>
+                  </div>
                   <span className="text-slate-400">{h.goldenBall}</span>
                 </div>
               ))

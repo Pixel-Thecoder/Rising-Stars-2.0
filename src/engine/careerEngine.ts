@@ -22,8 +22,8 @@ import {
   UserPlayer,
 } from '../types/game';
 import {
-  buildCupDraw,
   buildRoundRobinFixtures,
+  buildWorldCompetitions,
   createRng,
   generateAIPlayerName,
   generateFootballWorld,
@@ -31,7 +31,7 @@ import {
   pick,
   randInt,
 } from '../data/worldDatabase';
-import { ALL_COUNTRIES, CUP_SEEDS } from '../data/countriesAndLeagues';
+import { ALL_COUNTRIES } from '../data/countriesAndLeagues';
 import {
   applySeasonalAgingAndDevelopment,
   calculateOverallRating,
@@ -45,7 +45,11 @@ import {
   applyMatchResultToStandings,
   simulateAllWorldFixturesUpToDate,
 } from './competitionEngine';
-import { createInitialWorldCup } from './worldCupEngine';
+import { createInitialWorldCup, getWorldCupRunnerUpName } from './worldCupEngine';
+import {
+  advanceToNextIntlEdition,
+  createInternationalTournaments,
+} from './internationalTournamentsEngine';
 import { evaluatePostMatchInterview, InterviewContextFlags } from './interviewEngine';
 import {
   createInitialSignatureMoves,
@@ -347,6 +351,7 @@ export function createNewCareer(config: NewCareerConfig): GameState {
   ];
 
   const worldCup = createInitialWorldCup(world.countries, seasonYear, '48-Team');
+  const internationalTournaments = createInternationalTournaments(world.countries, seasonYear);
   const leagueRankings = computeAllLeagueRankings(
     world.leagues,
     world.countries,
@@ -405,6 +410,7 @@ export function createNewCareer(config: NewCareerConfig): GameState {
     achievementsUnlocked: [],
     worldCup,
     worldCupHistory: [],
+    internationalTournaments,
   };
 }
 
@@ -441,10 +447,42 @@ export function buildUserUpcomingFixtures(
   club: Club,
   squadTier: UserPlayer['squadTier'],
   allClubs: Club[],
-  fromDate: string
+  fromDate: string,
+  competitions?: GameState['competitions']
 ): Fixture[] {
   const clubLeague = leagues.find((l) => l.id === club.leagueId);
   const { youthLeague, youthClubId } = findYouthLeagueAndClub(leagues, club, allClubs, squadTier);
+  const clubsById = new Map(allClubs.map((c) => [c.id, c]));
+
+  // Gather unplayed cup / continental ties involving the user's senior club
+  const cupFixtures: Fixture[] = [];
+  if (competitions && (squadTier === 'First Team' || squadTier === 'Reserve')) {
+    for (const comp of competitions) {
+      const round = comp.rounds[comp.currentRoundIndex];
+      if (!round) continue;
+      for (const tie of round.ties) {
+        if (tie.played || tie.date < fromDate) continue;
+        if (tie.homeClubId !== club.id && tie.awayClubId !== club.id) continue;
+        const h = clubsById.get(tie.homeClubId);
+        const a = clubsById.get(tie.awayClubId);
+        if (!h || !a) continue;
+        cupFixtures.push({
+          id: tie.id,
+          competitionId: comp.id,
+          competitionName: `${comp.name} (${round.name})`,
+          competitionType:
+            comp.type === 'Continental' || comp.type === 'Youth Continental' ? 'Continental' : 'Domestic Cup',
+          date: tie.date,
+          homeClubId: h.id,
+          awayClubId: a.id,
+          homeName: h.name,
+          awayName: a.name,
+          isKnockout: true,
+          played: false,
+        });
+      }
+    }
+  }
 
   // If player is in Youth Academy (U15-U21), schedule their academy matches (matching their club or mapped youth club in that country)
   if (squadTier !== 'First Team' && squadTier !== 'Reserve' && youthLeague) {
@@ -465,7 +503,8 @@ export function buildUserUpcomingFixtures(
     ? clubLeague.fixtures.filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === club.id || f.awayClubId === club.id)).slice(0, 8)
     : [];
 
-  if (seniorFixtures.length > 0) return seniorFixtures;
+  const merged = [...seniorFixtures, ...cupFixtures].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 10);
+  if (merged.length > 0) return merged;
 
   // Fallback friendly if offseason
   const opp = allClubs.find((c) => c.id !== club.id && c.countryId === club.countryId) || allClubs[0];
@@ -678,7 +717,14 @@ export function advanceCalendarDays(state: GameState, days: number): { state: Ga
 
   // Refresh user upcoming fixtures
   const club = clubsById.get(state.player.clubId)!;
-  state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, club, state.player.squadTier, state.clubs, newDate);
+  state.upcomingFixtures = buildUserUpcomingFixtures(
+    state.leagues,
+    club,
+    state.player.squadTier,
+    state.clubs,
+    newDate,
+    state.competitions
+  );
   state.updatedAt = new Date().toISOString();
 
   return { state: { ...state }, notifications };
@@ -956,7 +1002,14 @@ export function processMatchCompletion(
   state.currentDate = nextCur.toISOString().slice(0, 10);
   const club = state.clubs.find((c) => c.id === p.clubId)!;
   if (league || club) {
-    state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, club, p.squadTier, state.clubs, state.currentDate);
+    state.upcomingFixtures = buildUserUpcomingFixtures(
+      state.leagues,
+      club,
+      p.squadTier,
+      state.clubs,
+      state.currentDate,
+      state.competitions
+    );
   }
   const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
   simulateAllWorldFixturesUpToDate(
@@ -1165,26 +1218,34 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
     lg.currentMatchday = 1;
   }
 
-  // Refresh cups for new season
-  state.competitions = CUP_SEEDS.map((cs) => {
-    const eligible = cs.countryId
-      ? state.clubs.filter((c) => c.countryId === cs.countryId)
-      : state.clubs.filter((c) => state.countries.find((co) => co.id === c.countryId)?.confederation === cs.confederation);
-    return buildCupDraw(cs, eligible, state.season, rng);
-  });
+  // Refresh domestic cups & continental competitions (Champions League, Europa League, Conference League, etc.)
+  state.competitions = buildWorldCompetitions(state.countries, state.clubs, state.leagues, state.season, rng);
 
-  // Reset World Cup every 4 years (2026, 2030, 2034...)
-  if (state.season % 4 === 2) {
+  // Reset World Cup every 4 years (2026, 2030, 2034, 2038...)
+  if (state.season % 4 === 2 && state.season > state.worldCup.year) {
     if (state.worldCup.championName) {
       state.worldCupHistory.unshift({
         year: state.worldCup.year,
         champion: state.worldCup.championName,
-        runnerUp: 'Finalist',
+        runnerUp: getWorldCupRunnerUpName(state.worldCup),
         goldenBoot: state.worldCup.awards?.goldenBoot || '-',
         goldenBall: state.worldCup.awards?.goldenBall || '-',
       });
     }
     state.worldCup = createInitialWorldCup(state.countries, state.season, state.settings.worldCupFormat);
+    msgs.push(`FIFA World Cup ${state.season} (${state.worldCup.hostCountry}) draw is now live!`);
+  }
+
+  // Advance completed/past-cycle International Tournaments (Nations League, EURO, Copa America, AFCON, Asian Cup, Gold Cup)
+  if (!Array.isArray(state.internationalTournaments) || state.internationalTournaments.length === 0) {
+    state.internationalTournaments = createInternationalTournaments(state.countries, state.season);
+  } else {
+    state.internationalTournaments = state.internationalTournaments.map((t) => {
+      if (state.season >= t.year + t.cycleYears) {
+        return advanceToNextIntlEdition(t, state.countries, state.season * 997 + 13);
+      }
+      return t;
+    });
   }
 
   state.objectives = generateObjectivesForPlayer(p, state.season);
@@ -1262,7 +1323,14 @@ export function acceptTransferOffer(state: GameState, offerId: string): string {
     body: `${p.firstName} ${p.surname} arrives on a ${offer.contractYears}-year agreement with a promised ${offer.promisedRole} role.`,
     isUserRelated: true,
   });
-  state.upcomingFixtures = buildUserUpcomingFixtures(state.leagues, targetClub, p.squadTier, state.clubs, state.currentDate);
+  state.upcomingFixtures = buildUserUpcomingFixtures(
+    state.leagues,
+    targetClub,
+    p.squadTier,
+    state.clubs,
+    state.currentDate,
+    state.competitions
+  );
   return `Completed ${offer.type.toLowerCase()} move to ${targetClub.name}!`;
 }
 
@@ -1301,10 +1369,10 @@ export function getPageMeta(page: ActivePage): { title: string; subtitle: string
     club: { title: 'Club Overview', subtitle: 'Facilities, league strength rating, manager identity, and honors' },
     squad: { title: 'Squad Depth', subtitle: 'First team, reserves, and youth academy rosters' },
     transfers: { title: 'Transfers & Contracts', subtitle: 'Offers, loans, agent guidance, and league prestige context' },
-    competitions: { title: 'Competitions', subtitle: 'Domestic leagues, strength scores, cups, and continental tournaments' },
+    competitions: { title: 'Competitions', subtitle: 'Leagues, Champions League, Europa League, Conference League & cups' },
     'world-rankings': { title: 'World League Rankings', subtitle: 'Global 0–100 league strength table, factors, and seasonal movement' },
-    'national-team': { title: 'National Team', subtitle: 'Youth & senior international pathways and caps' },
-    'world-cup': { title: 'FIFA World Cup', subtitle: '48-team tournament groups, knockout bracket, and awards' },
+    'national-team': { title: 'National Team', subtitle: 'Nations League, continental cups, fixtures & international caps' },
+    'world-cup': { title: 'FIFA World Cup', subtitle: '2026, 2030, 2034 editions, fixtures, brackets & awards' },
     'world-football': { title: 'World Football', subtitle: 'Global league browser, clubs, rankings, and Ballon d\'Or' },
     tasks: { title: 'Tasks & Objectives', subtitle: 'Short-term targets, seasonal goals, and career milestones' },
     relationships: { title: 'Relationships', subtitle: 'Manager conversations, teammate interactions, and chemistry' },

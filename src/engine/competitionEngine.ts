@@ -302,17 +302,41 @@ export function simulateAllWorldFixturesUpToDate(
   }
 }
 
+export function getActiveRoundUnlockDate(comp: Competition): string | null {
+  const round = comp.rounds[comp.currentRoundIndex];
+  if (!round) return null;
+  const unplayedDates = round.ties
+    .filter((t) => !t.played && Boolean(t.date))
+    .map((t) => t.date)
+    .sort();
+  return unplayedDates.length > 0 ? unplayedDates[unplayedDates.length - 1] : null;
+}
+
+export function canSimulateCupRound(
+  comp: Competition,
+  currentDate: string
+): { allowed: boolean; unlockDate: string | null } {
+  const unlockDate = getActiveRoundUnlockDate(comp);
+  if (!unlockDate) return { allowed: false, unlockDate: null };
+  return { allowed: currentDate >= unlockDate, unlockDate };
+}
+
 export function advanceCupRound(
   comp: Competition,
   clubsById: Map<string, Club>,
   aiPlayers: AIPlayer[],
   userClubId: string,
   currentDate: string,
-  seed: number
+  seed: number,
+  forceSimulateRound = false
 ): string | null {
   const rng = createRng(seed);
   const round = comp.rounds[comp.currentRoundIndex];
   if (!round) return null;
+
+  if (forceSimulateRound && !canSimulateCupRound(comp, currentDate).allowed) {
+    return null;
+  }
 
   const aiByClub = new Map<string, AIPlayer[]>();
   for (const p of aiPlayers) {
@@ -321,10 +345,14 @@ export function advanceCupRound(
     else aiByClub.set(p.clubId, [p]);
   }
 
+  const competitionType: Fixture['competitionType'] =
+    comp.type === 'Continental' || comp.type === 'Youth Continental' ? 'Continental' : 'Domestic Cup';
+
   for (const tie of round.ties) {
-    if (tie.played || tie.date > currentDate) continue;
-    // Let user play their own cup tie unless they already did
-    if (tie.homeClubId === userClubId || tie.awayClubId === userClubId) continue;
+    if (tie.played) continue;
+    if (tie.date > currentDate) continue;
+    // Let user play their own cup tie unless they explicitly simulate the full round
+    if (!forceSimulateRound && (tie.homeClubId === userClubId || tie.awayClubId === userClubId)) continue;
     const h = clubsById.get(tie.homeClubId);
     const a = clubsById.get(tie.awayClubId);
     if (!h || !a) continue;
@@ -333,7 +361,7 @@ export function advanceCupRound(
       id: tie.id,
       competitionId: comp.id,
       competitionName: comp.name,
-      competitionType: 'Domestic Cup',
+      competitionType,
       date: tie.date,
       homeClubId: h.id,
       awayClubId: a.id,
@@ -377,7 +405,8 @@ export function advanceCupRound(
 
   const nextIdx = comp.currentRoundIndex + 1;
   if (nextIdx < comp.rounds.length && comp.rounds[nextIdx].ties.length === 0) {
-    const nextDate = new Date(new Date(currentDate).getTime() + 28 * 86400000).toISOString().slice(0, 10);
+    const baseTime = new Date((round.ties[0]?.date || currentDate) + 'T00:00:00Z').getTime();
+    const nextDate = new Date(baseTime + 35 * 86400000).toISOString().slice(0, 10);
     for (let i = 0; i < winners.length; i += 2) {
       if (!winners[i] || !winners[i + 1]) continue;
       comp.rounds[nextIdx].ties.push({

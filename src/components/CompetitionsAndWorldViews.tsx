@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
-import { Fixture, GameState } from '../types/game';
-import { PlayCircle } from 'lucide-react';
+import { ActivePage, Fixture, GameState } from '../types/game';
+import { PlayCircle, FastForward, Calendar, Trophy, Lock } from 'lucide-react';
 import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 import { findYouthLeagueAndClub } from '../engine/careerEngine';
-import { computeLeagueLeaders } from '../engine/competitionEngine';
+import { canSimulateCupRound, computeLeagueLeaders } from '../engine/competitionEngine';
+import { getUpcomingWorldCupEditions, sortGroupTeams } from '../engine/worldCupEngine';
+import { canSimulateIntlTournamentStage } from '../engine/internationalTournamentsEngine';
 
-export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
+export const CompetitionsView: React.FC<{
+  state: GameState;
+  onPlayCupMatch?: (fixture: Fixture) => void;
+  onSimulateCupRound?: (compId: string) => void;
+  onNavigate?: (page: ActivePage) => void;
+}> = ({ state, onPlayCupMatch, onSimulateCupRound, onNavigate }) => {
   const userClub = state.clubs.find((c) => c.id === state.player.clubId)!;
   const isYouthTier = state.player.squadTier !== 'First Team' && state.player.squadTier !== 'Reserve';
   const youthMatch = isYouthTier
@@ -13,7 +20,8 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
     : { youthLeague: undefined, youthClubId: userClub.id };
   const youthLeague = youthMatch.youthLeague;
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>(youthLeague?.id || userClub.leagueId);
-  const [tab, setTab] = useState<'table' | 'cups' | 'leaders'>('table');
+  const [tab, setTab] = useState<'table' | 'cups' | 'intl' | 'leaders'>('table');
+  const [cupFilter, setCupFilter] = useState<'featured' | 'cont_ucl' | 'cont_uel' | 'cont_uecl' | 'domestic' | 'youth' | 'all'>('featured');
 
   const league = state.leagues.find((l) => l.id === selectedLeagueId) || state.leagues[0];
   const leagueInfo = getLeagueStrengthInfo(state.leagueRankings, league?.id);
@@ -33,14 +41,31 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
     limit: 10,
   });
 
+  const filteredCompetitions = state.competitions.filter((comp) => {
+    if (cupFilter === 'all') return true;
+    if (cupFilter === 'featured') {
+      return comp.type === 'Continental' || comp.type === 'Youth Continental';
+    }
+    if (cupFilter === 'cont_ucl' || cupFilter === 'cont_uel' || cupFilter === 'cont_uecl') {
+      return comp.id === cupFilter;
+    }
+    if (cupFilter === 'domestic') {
+      return comp.type === 'Domestic Cup' || comp.type === 'Super Cup';
+    }
+    return comp.type === 'Youth Cup' || comp.type === 'Youth Continental';
+  });
+
+  const upcomingWc = getUpcomingWorldCupEditions(state.worldCup.year, 3);
+
   return (
     <div className="space-y-5">
       <div className="bg-[#101829] border border-white/8 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#080E1A] border border-white/10 w-fit">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#080E1A] border border-white/10 w-fit">
             {[
               { id: 'table', label: 'League Standings' },
-              { id: 'cups', label: 'Domestic & Continental Cups' },
+              { id: 'cups', label: 'UCL, Europa & Cups' },
+              { id: 'intl', label: 'World Cup & Nations League' },
               { id: 'leaders', label: 'Top Scorers & Assists' },
             ].map((t) => (
               <button
@@ -55,7 +80,7 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
               </button>
             ))}
           </div>
-          {youthLeague && (
+          {youthLeague && tab === 'table' && (
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[#080E1A] border border-white/10 w-fit">
               <button
                 type="button"
@@ -79,18 +104,20 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
           )}
         </div>
 
-        <select
-          aria-label="Select league"
-          value={league.id}
-          onChange={(e) => setSelectedLeagueId(e.target.value)}
-          className="px-3 py-2 rounded-lg bg-[#080E1A] border border-white/10 text-xs text-white"
-        >
-          {state.leagues.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name} ({state.countries.find((c) => c.id === l.countryId)?.code})
-            </option>
-          ))}
-        </select>
+        {(tab === 'table' || tab === 'leaders') && (
+          <select
+            aria-label="Select league"
+            value={league.id}
+            onChange={(e) => setSelectedLeagueId(e.target.value)}
+            className="px-3 py-2 rounded-lg bg-[#080E1A] border border-white/10 text-xs text-white"
+          >
+            {state.leagues.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name} ({state.countries.find((c) => c.id === l.countryId)?.code})
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {tab === 'table' && (
@@ -155,37 +182,210 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
       )}
 
       {tab === 'cups' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {state.competitions.map((comp) => {
-            const activeRound = comp.rounds[comp.currentRoundIndex];
-            const winner = comp.winnerClubId ? clubsById.get(comp.winnerClubId) : undefined;
-            return (
-              <div key={comp.id} className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">{comp.name}</h3>
-                    <p className="text-xs text-slate-400">
-                      {comp.type} · {activeRound?.name || 'Complete'}
-                    </p>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'featured', label: 'All Continental' },
+              { id: 'cont_ucl', label: 'Champions League' },
+              { id: 'cont_uel', label: 'Europa League' },
+              { id: 'cont_uecl', label: 'Conference League' },
+              { id: 'domestic', label: 'Domestic Cups' },
+              { id: 'youth', label: 'Youth Cups' },
+              { id: 'all', label: 'All' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setCupFilter(f.id as typeof cupFilter)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer border ${
+                  cupFilter === f.id
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : 'bg-[#101829] border-white/10 text-slate-300 hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {filteredCompetitions.map((comp) => {
+              const activeRound = comp.rounds[comp.currentRoundIndex];
+              const winner = comp.winnerClubId ? clubsById.get(comp.winnerClubId) : undefined;
+              const isContinental = comp.type === 'Continental' || comp.type === 'Youth Continental';
+              const hasUnplayed = Boolean(activeRound?.ties.some((t) => !t.played));
+              const roundGate = canSimulateCupRound(comp, state.currentDate);
+              return (
+                <div key={comp.id} className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">{comp.name}</h3>
+                      <p className="text-xs text-slate-400">
+                        {comp.type} · {activeRound?.name || 'Complete'} · {state.season}/{String(state.season + 1).slice(-2)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {winner ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
+                          <Trophy className="w-3.5 h-3.5" />
+                          {winner.name}
+                        </span>
+                      ) : (
+                        hasUnplayed && onSimulateCupRound && (
+                          <button
+                            type="button"
+                            disabled={!roundGate.allowed}
+                            title={
+                              roundGate.allowed
+                                ? undefined
+                                : `Cannot simulate yet — round date is ${roundGate.unlockDate}.`
+                            }
+                            onClick={() => onSimulateCupRound(comp.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-300 disabled:bg-slate-800/80 disabled:border-white/10 disabled:text-slate-400 disabled:cursor-not-allowed text-[11px] font-semibold cursor-pointer"
+                          >
+                            {roundGate.allowed ? <FastForward className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                            {roundGate.allowed ? 'Simulate Round' : `Locked until ${roundGate.unlockDate}`}
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
-                  {winner && (
-                    <span className="text-xs font-semibold text-emerald-400">Winner: {winner.name}</span>
+                  <div className="space-y-1.5">
+                    {(activeRound?.ties || []).map((tie) => {
+                      const home = clubsById.get(tie.homeClubId);
+                      const away = clubsById.get(tie.awayClubId);
+                      const userInTie = tie.homeClubId === userClub.id || tie.awayClubId === userClub.id;
+                      return (
+                        <div
+                          key={tie.id}
+                          className={`p-2 rounded bg-[#080E1A] border text-xs ${
+                            userInTie ? 'border-emerald-500/40 bg-emerald-950/20' : 'border-white/5'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`truncate flex-1 ${tie.winnerClubId === tie.homeClubId ? 'text-emerald-300 font-semibold' : 'text-slate-200'}`}>
+                              {home?.name || tie.homeClubId}
+                            </span>
+                            <span className="font-mono tabular-nums px-2 text-emerald-400 shrink-0">
+                              {tie.played ? `${tie.homeGoals} - ${tie.awayGoals}` : 'vs'}
+                            </span>
+                            <span className={`truncate flex-1 text-right ${tie.winnerClubId === tie.awayClubId ? 'text-emerald-300 font-semibold' : 'text-slate-200'}`}>
+                              {away?.name || tie.awayClubId}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between mt-1 text-[10px] text-slate-500">
+                            <span className="font-mono tabular-nums">{tie.date}</span>
+                            {tie.played && tie.penaltyScore && (
+                              <span className="text-emerald-400">Pens {tie.penaltyScore}</span>
+                            )}
+                            {!tie.played && userInTie && onPlayCupMatch && (() => {
+                              const tieUnlocked = state.currentDate >= tie.date;
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={!tieUnlocked}
+                                  title={tieUnlocked ? undefined : `Scheduled for ${tie.date} — advance the calendar to play.`}
+                                  onClick={() =>
+                                    onPlayCupMatch({
+                                      id: tie.id,
+                                      competitionId: comp.id,
+                                      competitionName: `${comp.name} (${activeRound?.name || 'Knockout'})`,
+                                      competitionType: isContinental ? 'Continental' : 'Domestic Cup',
+                                      date: tie.date,
+                                      homeClubId: tie.homeClubId,
+                                      awayClubId: tie.awayClubId,
+                                      homeName: home?.name || 'Home',
+                                      awayName: away?.name || 'Away',
+                                      isKnockout: true,
+                                      played: false,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white font-semibold cursor-pointer"
+                                >
+                                  {tieUnlocked ? <PlayCircle className="w-3 h-3" /> : <Lock className="w-2.5 h-2.5" />}
+                                  {tieUnlocked ? 'Play' : `Unlocks ${tie.date}`}
+                                </button>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {tab === 'intl' && (
+        <div className="space-y-5">
+          {/* Upcoming World Cup Cycle */}
+          <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">FIFA World Cup Upcoming Editions</h3>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('world-cup')}
+                  className="text-xs font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  Open World Cup Hub →
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {upcomingWc.map((ed) => (
+                <div key={ed.year} className="p-3.5 rounded-lg bg-[#080E1A] border border-white/8">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-white">World Cup {ed.year}</span>
+                    <span className="text-[10px] font-semibold text-emerald-400">
+                      {ed.year === state.worldCup.year ? state.worldCup.phase : 'Scheduled'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1">{ed.host}</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    {ed.dateWindow}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Nations League & Regional International Cups */}
+          <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white">Nations League & Continental Championships</h3>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('national-team')}
+                  className="text-xs font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  Open National Team Hub →
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {(state.internationalTournaments || []).map((t) => (
+                <div key={t.id} className="p-4 rounded-lg bg-[#080E1A] border border-white/8 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-white">{t.name}</span>
+                    <span className="text-[11px] font-mono tabular-nums text-emerald-400">{t.editionLabel}</span>
+                  </div>
+                  <p className="text-xs text-slate-300">{t.hostCountry} · {t.confederation}</p>
+                  <p className="text-[11px] text-slate-500">{t.dateWindow} · {t.phase}</p>
+                  {t.championName && (
+                    <p className="text-xs font-semibold text-amber-300 pt-1">
+                      Champions: {t.championName}
+                    </p>
                   )}
                 </div>
-                <div className="space-y-1.5">
-                  {(activeRound?.ties || []).slice(0, 6).map((tie) => (
-                    <div key={tie.id} className="flex items-center justify-between text-xs p-2 rounded bg-[#080E1A] border border-white/5">
-                      <span className="truncate flex-1">{clubsById.get(tie.homeClubId)?.name}</span>
-                      <span className="font-mono tabular-nums px-2 text-emerald-400">
-                        {tie.played ? `${tie.homeGoals} - ${tie.awayGoals}` : 'vs'}
-                      </span>
-                      <span className="truncate flex-1 text-right">{clubsById.get(tie.awayClubId)?.name}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
@@ -257,10 +457,27 @@ export const CompetitionsView: React.FC<{ state: GameState }> = ({ state }) => {
 export const NationalTeamView: React.FC<{
   state: GameState;
   onPlayInternationalMatch: (fixture: Fixture) => void;
-}> = ({ state, onPlayInternationalMatch }) => {
+  onSimulateIntlGroup?: (tournamentId: string) => void;
+  onAdvanceIntlKnockout?: (tournamentId: string) => void;
+  onAdvanceNextIntlEdition?: (tournamentId: string) => void;
+}> = ({
+  state,
+  onPlayInternationalMatch,
+  onSimulateIntlGroup,
+  onAdvanceIntlKnockout,
+  onAdvanceNextIntlEdition,
+}) => {
   const p = state.player;
   const country = state.countries.find((c) => c.name === p.nationality) || state.countries[0];
   const rivalNation = state.countries.find((c) => c.id !== country.id && Math.abs(c.fifaRanking - country.fifaRanking) <= 12) || state.countries[1];
+  const tournaments = state.internationalTournaments || [];
+  const defaultTournament =
+    tournaments.find((t) => t.kind === 'Nations League' && country.confederation === 'UEFA') ||
+    tournaments.find((t) => t.confederation === country.confederation) ||
+    tournaments[0];
+  const [selectedId, setSelectedId] = useState<string>(defaultTournament?.id || 'intl_uefa_nations_league');
+  const [subTab, setSubTab] = useState<'groups' | 'fixtures' | 'knockout' | 'history'>('groups');
+  const activeTournament = tournaments.find((t) => t.id === selectedId) || defaultTournament;
 
   const handlePlayFriendly = () => {
     const levelLabel = p.nationalTeamStatus.currentLevel === 'None' ? 'U19' : p.nationalTeamStatus.currentLevel;
@@ -279,6 +496,14 @@ export const NationalTeamView: React.FC<{
     });
   };
 
+  const groupLetters = activeTournament
+    ? Array.from(new Set(activeTournament.teams.map((t) => t.group))).sort()
+    : [];
+  const nextUserMatch = activeTournament
+    ? activeTournament.groupMatches.find((m) => !m.played && (m.homeId === country.id || m.awayId === country.id)) ||
+      activeTournament.knockoutMatches.find((m) => !m.played && (m.homeId === country.id || m.awayId === country.id))
+    : undefined;
+
   return (
     <div className="space-y-6">
       <div className="bg-[#101829] border border-white/8 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -294,49 +519,271 @@ export const NationalTeamView: React.FC<{
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={!p.nationalTeamStatus.calledUp}
-          onClick={handlePlayFriendly}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shrink-0"
-        >
-          <PlayCircle className="w-4 h-4" />
-          {p.nationalTeamStatus.calledUp ? 'Play International Match' : 'Not Yet Selected'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {nextUserMatch && p.nationalTeamStatus.currentLevel === 'Senior' && activeTournament && (() => {
+            const matchUnlocked = !nextUserMatch.date || state.currentDate >= nextUserMatch.date;
+            return (
+              <button
+                type="button"
+                disabled={!matchUnlocked}
+                title={matchUnlocked ? undefined : `Scheduled for ${nextUserMatch.date} — advance the calendar to play.`}
+                onClick={() =>
+                  onPlayInternationalMatch({
+                    id: nextUserMatch.id,
+                    competitionId: activeTournament.id,
+                    competitionName: `${activeTournament.name} ${activeTournament.editionLabel}`,
+                    competitionType: 'International',
+                    date: nextUserMatch.date || state.currentDate,
+                    homeClubId: nextUserMatch.homeId,
+                    awayClubId: nextUserMatch.awayId,
+                    homeName: nextUserMatch.homeName,
+                    awayName: nextUserMatch.awayName,
+                    isKnockout: nextUserMatch.stage !== 'Group',
+                    played: false,
+                  })
+                }
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer shrink-0"
+              >
+                {matchUnlocked ? <PlayCircle className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+                {matchUnlocked ? `Play ${activeTournament.kind} Match` : `Unlocks ${nextUserMatch.date}`}
+              </button>
+            );
+          })()}
+          <button
+            type="button"
+            disabled={!p.nationalTeamStatus.calledUp}
+            onClick={handlePlayFriendly}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shrink-0"
+          >
+            <PlayCircle className="w-4 h-4" />
+            {p.nationalTeamStatus.calledUp ? 'Play Friendly' : 'Not Yet Selected'}
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white">Senior International Record</h3>
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-[#080E1A]"><span className="text-slate-400">Senior Caps</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.seniorInternational.appearances}</p></div>
-            <div className="p-3 rounded-lg bg-[#080E1A]"><span className="text-slate-400">International Goals</span><p className="text-xl font-bold text-emerald-400 tabular-nums mt-1">{p.stats.seniorInternational.goals}</p></div>
-            <div className="p-3 rounded-lg bg-[#080E1A]"><span className="text-slate-400">Assists</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.seniorInternational.assists}</p></div>
-            <div className="p-3 rounded-lg bg-[#080E1A]"><span className="text-slate-400">Youth Caps (U15-U23)</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.youthInternational.appearances}</p></div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+        <div className="p-4 rounded-xl bg-[#101829] border border-white/8"><span className="text-slate-400">Senior Caps</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.seniorInternational.appearances}</p></div>
+        <div className="p-4 rounded-xl bg-[#101829] border border-white/8"><span className="text-slate-400">International Goals</span><p className="text-xl font-bold text-emerald-400 tabular-nums mt-1">{p.stats.seniorInternational.goals}</p></div>
+        <div className="p-4 rounded-xl bg-[#101829] border border-white/8"><span className="text-slate-400">Assists</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.seniorInternational.assists}</p></div>
+        <div className="p-4 rounded-xl bg-[#101829] border border-white/8"><span className="text-slate-400">Youth Caps (U15-U23)</span><p className="text-xl font-bold text-white tabular-nums mt-1">{p.stats.youthInternational.appearances}</p></div>
+      </div>
+
+      {activeTournament && (
+        <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-white">
+                {activeTournament.name} {activeTournament.editionLabel}
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {activeTournament.confederation} · {activeTournament.hostCountry} · {activeTournament.dateWindow} · Phase: {activeTournament.phase}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Select international tournament"
+                value={activeTournament.id}
+                onChange={(e) => {
+                  setSelectedId(e.target.value);
+                  setSubTab('groups');
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#080E1A] border border-white/10 text-xs text-white"
+              >
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.editionLabel})
+                  </option>
+                ))}
+              </select>
+              {activeTournament.phase === 'GroupStage' && onSimulateIntlGroup && (() => {
+                const gate = canSimulateIntlTournamentStage(activeTournament, state.currentDate);
+                return (
+                  <button
+                    type="button"
+                    disabled={!gate.allowed}
+                    title={gate.allowed ? undefined : `Cannot simulate yet — group stage concludes on ${gate.unlockDate}.`}
+                    onClick={() => onSimulateIntlGroup(activeTournament.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {gate.allowed ? <FastForward className="w-3.5 h-3.5" /> : <Lock className="w-3 h-3" />}
+                    {gate.allowed ? 'Sim Group Stage' : `Locked until ${gate.unlockDate}`}
+                  </button>
+                );
+              })()}
+              {activeTournament.phase === 'Knockout' && onAdvanceIntlKnockout && (() => {
+                const gate = canSimulateIntlTournamentStage(activeTournament, state.currentDate);
+                return (
+                  <button
+                    type="button"
+                    disabled={!gate.allowed}
+                    title={gate.allowed ? undefined : `Cannot simulate yet — next knockout round date is ${gate.unlockDate}.`}
+                    onClick={() => onAdvanceIntlKnockout(activeTournament.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {gate.allowed ? <FastForward className="w-3.5 h-3.5" /> : <Lock className="w-3 h-3" />}
+                    {gate.allowed ? 'Sim Next Round' : `Locked until ${gate.unlockDate}`}
+                  </button>
+                );
+              })()}
+              {activeTournament.phase === 'Completed' && onAdvanceNextIntlEdition && (
+                <button
+                  type="button"
+                  onClick={() => onAdvanceNextIntlEdition(activeTournament.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  Next Edition ({activeTournament.year + activeTournament.cycleYears})
+                </button>
+              )}
+            </div>
           </div>
-        </div>
 
-        <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white">Eligible Tournaments ({country.confederation})</h3>
-          <ul className="space-y-2 text-xs text-slate-300">
-            <li className="p-2.5 rounded bg-[#080E1A]">FIFA World Cup & Regional Qualification</li>
-            <li className="p-2.5 rounded bg-[#080E1A]">
-              {country.confederation === 'UEFA'
-                ? 'UEFA European Championship & Nations League'
-                : country.confederation === 'CONMEBOL'
-                  ? 'Copa América'
-                  : country.confederation === 'AFC'
-                    ? 'AFC Asian Cup'
-                    : country.confederation === 'CAF'
-                      ? 'Africa Cup of Nations'
-                      : country.confederation === 'CONCACAF'
-                        ? 'CONCACAF Gold Cup'
-                        : 'OFC Nations Cup'}
-            </li>
-            <li className="p-2.5 rounded bg-[#080E1A]">FIFA U20 & U17 World Cups · Continental Youth Championships</li>
-          </ul>
+          {activeTournament.championName && (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 text-xs font-semibold">
+              <Trophy className="w-3.5 h-3.5" />
+              {activeTournament.editionLabel} Champions: {activeTournament.championName}
+              {activeTournament.runnerUpName ? ` (Runner-up: ${activeTournament.runnerUpName})` : ''}
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#080E1A] border border-white/10 w-fit">
+            {[
+              { id: 'groups', label: 'Groups' },
+              { id: 'fixtures', label: `Fixtures (${activeTournament.groupMatches.length})` },
+              { id: 'knockout', label: 'Knockout Finals' },
+              { id: 'history', label: 'History' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id as typeof subTab)}
+                className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                  subTab === t.id ? 'bg-emerald-600 text-white' : 'text-slate-300'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {subTab === 'groups' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {groupLetters.map((g, gIdx) => {
+                const gTeams = sortGroupTeams(activeTournament.teams.filter((tm) => tm.group === g));
+                const gTitle = activeTournament.kind === 'Nations League' ? `League A · Group A${gIdx + 1}` : `Group ${g}`;
+                return (
+                  <div key={g} className="p-4 rounded-lg bg-[#080E1A] border border-white/8">
+                    <h4 className="text-xs font-semibold text-white mb-2.5">{gTitle}</h4>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-slate-400 border-b border-white/8">
+                          <th className="text-left pb-1.5 font-medium">Nation</th>
+                          <th className="text-right pb-1.5 font-medium">P</th>
+                          <th className="text-right pb-1.5 font-medium">GD</th>
+                          <th className="text-right pb-1.5 font-medium">Pts</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {gTeams.map((tm, idx) => (
+                          <tr
+                            key={tm.countryId}
+                            className={`border-b border-white/5 last:border-0 ${
+                              tm.countryId === country.id ? 'text-emerald-300 font-semibold' : 'text-slate-200'
+                            }`}
+                          >
+                            <td className="py-1.5 pr-2">
+                              <span className={`inline-block w-3 text-[10px] mr-1 ${idx === 0 || (activeTournament.kind !== 'Nations League' && idx < 2) ? 'text-emerald-400' : 'text-slate-500'}`}>
+                                {idx + 1}
+                              </span>
+                              {tm.flag} {tm.name}
+                            </td>
+                            <td className="py-1.5 text-right font-mono tabular-nums">{tm.played}</td>
+                            <td className="py-1.5 text-right font-mono tabular-nums">{tm.gd > 0 ? `+${tm.gd}` : tm.gd}</td>
+                            <td className="py-1.5 text-right font-mono tabular-nums font-bold">{tm.points}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {subTab === 'fixtures' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-96 overflow-y-auto pr-1">
+              {activeTournament.groupMatches.map((m) => (
+                <div key={m.id} className="p-3 rounded-lg bg-[#080E1A] border border-white/6 text-xs space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span>Group {m.group}</span>
+                    <span className="font-mono tabular-nums">{m.date}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate flex-1 text-slate-100">{m.homeFlag} {m.homeName}</span>
+                    <span className="font-mono tabular-nums font-bold text-emerald-400 px-1.5">
+                      {m.played ? `${m.homeGoals} - ${m.awayGoals}` : 'vs'}
+                    </span>
+                    <span className="truncate flex-1 text-right text-slate-100">{m.awayName} {m.awayFlag}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {subTab === 'knockout' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {activeTournament.knockoutMatches.length === 0 ? (
+                <p className="text-xs text-slate-400">Complete or simulate the group stage to draw the knockout finals.</p>
+              ) : (
+                activeTournament.knockoutMatches.map((m) => (
+                  <div key={m.id} className="p-3 rounded-lg bg-[#080E1A] border border-white/6 text-xs space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span className="font-semibold text-emerald-400">
+                        {m.stage === 'QF' ? 'Quarter-Final' : m.stage === 'SF' ? 'Semi-Final' : 'Final'}
+                      </span>
+                      <span className="font-mono tabular-nums">{m.date}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className={m.winnerId === m.homeId ? 'font-bold text-emerald-300' : 'text-slate-200'}>
+                        {m.homeFlag} {m.homeName}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-white">
+                        {m.played ? m.homeGoals : '-'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className={m.winnerId === m.awayId ? 'font-bold text-emerald-300' : 'text-slate-200'}>
+                        {m.awayFlag} {m.awayName}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-white">
+                        {m.played ? m.awayGoals : '-'}
+                      </span>
+                    </div>
+                    {m.played && m.homePens !== undefined && (
+                      <p className="text-[11px] text-emerald-400 tabular-nums">Pens: {m.homePens}-{m.awayPens}</p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {subTab === 'history' && (
+            <div className="space-y-2 text-xs">
+              {activeTournament.history.length === 0 ? (
+                <p className="text-slate-400">Completed editions of {activeTournament.name} will be archived here.</p>
+              ) : (
+                activeTournament.history.map((h) => (
+                  <div key={h.editionLabel} className="p-3 rounded-lg bg-[#080E1A] flex items-center justify-between">
+                    <span className="font-semibold text-white">{h.editionLabel} · {h.champion}</span>
+                    <span className="text-slate-400">Runner-up: {h.runnerUp}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 };

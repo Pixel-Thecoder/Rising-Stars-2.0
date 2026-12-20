@@ -1,18 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng, generateFootballWorld } from '../data/worldDatabase';
+import { buildWorldCompetitions, createRng, generateFootballWorld, normalizeClubStem } from '../data/worldDatabase';
+import { LEAGUE_SEEDS } from '../data/countriesAndLeagues';
 import {
   createNewCareer,
   createRandomQuickStartConfig,
   computeSeasonalAwards,
   advanceCalendarDays,
+  buildUserUpcomingFixtures,
   processMatchCompletion,
   findYouthLeagueAndClub,
 } from './careerEngine';
-import { computeLeagueLeaders } from './competitionEngine';
+import { advanceCupRound, canSimulateCupRound, computeLeagueLeaders } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
 import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick } from './matchEngine';
-import { createInitialWorldCup, simulateWorldCupGroupStage, advanceWorldCupKnockoutRound } from './worldCupEngine';
+import {
+  canSimulateWorldCupStage,
+  createInitialWorldCup,
+  getUpcomingWorldCupEditions,
+  getWorldCupRunnerUpName,
+  simulateWorldCupGroupStage,
+  advanceWorldCupKnockoutRound,
+} from './worldCupEngine';
+import {
+  canSimulateIntlTournamentStage,
+  createInternationalTournaments,
+  simulateIntlTournamentGroupStage,
+  advanceIntlTournamentKnockoutRound,
+  advanceToNextIntlEdition,
+} from './internationalTournamentsEngine';
 import { evaluatePostMatchInterview, applyInterviewResponses, declineInterview } from './interviewEngine';
 import { exportCareerJson, importCareerJson } from './saveEngine';
 import { Fixture, MatchSummary } from '../types/game';
@@ -1072,6 +1088,222 @@ test('Underdog shooting key moments remain fairly scoreable (no impossible-goal 
   assert.ok(goals >= 20, `Expected fair goal conversion (>=20/100) for CB corner headers vs strong opponent, got ${goals}/100`);
 });
 
+test('All leagues have unique club names, unique short codes, and no procedural duplicate/clone teams', () => {
+  const realByLeague = new Map(LEAGUE_SEEDS.map((l) => [l.id, new Set(l.realClubs.map((c) => c.name))]));
 
+  for (const seed of [424242, 20260801, 999111]) {
+    const world = generateFootballWorld(2026, seed);
+    for (const league of world.leagues) {
+      const leagueClubs = world.clubs.filter((c) => c.leagueId === league.id);
+      const realNames = realByLeague.get(league.id)!;
+      const seenNames = new Set<string>();
+      const seenShorts = new Set<string>();
+      const seenGenStems = new Set<string>();
+      const realNormNames = [...realNames].map((n) =>
+        n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+      );
+      const realStems = new Set([...realNames].map((n) => normalizeClubStem(n)));
 
+      for (const club of leagueClubs) {
+        const lowerName = club.name.toLowerCase();
+        assert.equal(seenNames.has(lowerName), false, `Duplicate club name in ${league.id}: ${club.name}`);
+        seenNames.add(lowerName);
+
+        assert.equal(seenShorts.has(club.shortName), false, `Duplicate shortName in ${league.id}: ${club.shortName} (${club.name})`);
+        seenShorts.add(club.shortName);
+
+        if (!realNames.has(club.name)) {
+          const stem = normalizeClubStem(club.name);
+          assert.equal(seenGenStems.has(stem), false, `Duplicate generated stem "${stem}" in ${league.id}: ${club.name}`);
+          assert.equal(realStems.has(stem), false, `Generated club clashes with real club stem "${stem}" in ${league.id}: ${club.name}`);
+          if (!league.isYouth && stem.length >= 4) {
+            for (const rn of realNormNames) {
+              assert.equal(rn.includes(stem), false, `Generated club "${club.name}" clashes with real club "${rn}" in ${league.id}`);
+            }
+          }
+          seenGenStems.add(stem);
+        }
+      }
+    }
+  }
+});
+
+test('World Cup supports multi-edition schedule (2026, 2030, 2034), dated fixtures, and real runner-up archiving', () => {
+  const editions = getUpcomingWorldCupEditions(2026, 3);
+  assert.equal(editions.length, 3);
+  assert.equal(editions[0].year, 2026);
+  assert.ok(editions[0].host.includes('USA'));
+  assert.equal(editions[1].year, 2030);
+  assert.ok(editions[1].host.includes('Spain'));
+  assert.equal(editions[2].year, 2034);
+  assert.ok(editions[2].host.includes('Saudi Arabia'));
+
+  const world = generateFootballWorld(2026, 12345);
+  let wc = createInitialWorldCup(world.countries, 2030, '48-Team');
+  assert.equal(wc.year, 2030);
+  assert.ok(wc.groupMatches.every((m) => Boolean(m.date && m.date.startsWith('2030-'))));
+
+  wc = simulateWorldCupGroupStage(wc, 303);
+  assert.ok(wc.knockoutMatches.every((m) => Boolean(m.date && m.date.startsWith('2030-'))));
+
+  for (let i = 0; i < 5; i++) {
+    wc = advanceWorldCupKnockoutRound(wc, 400 + i);
+  }
+  assert.equal(wc.phase, 'Completed');
+  const finalMatch = wc.knockoutMatches.find((m) => m.stage === 'Final')!;
+  const expectedRunnerUp = finalMatch.winnerId === finalMatch.homeId ? finalMatch.awayName : finalMatch.homeName;
+  assert.equal(getWorldCupRunnerUpName(wc), expectedRunnerUp);
+});
+
+test('buildWorldCompetitions cleanly separates UCL, UEL, UECL with senior clubs only and dated Sep-May rounds', () => {
+  const world = generateFootballWorld(2026, 424242);
+  const comps = buildWorldCompetitions(world.countries, world.clubs, world.leagues, 2026, createRng(99));
+  const ucl = comps.find((c) => c.id === 'cont_ucl')!;
+  const uel = comps.find((c) => c.id === 'cont_uel')!;
+  const uecl = comps.find((c) => c.id === 'cont_uecl')!;
+  assert.ok(ucl && uel && uecl, 'Expected UCL, UEL, and UECL competitions');
+
+  const youthLeagueIds = new Set(world.leagues.filter((l) => l.isYouth).map((l) => l.id));
+  const clubsById = new Map(world.clubs.map((c) => [c.id, c]));
+
+  const clubSets = [ucl, uel, uecl].map((c) => {
+    const ids = new Set<string>();
+    for (const tie of c.rounds[0].ties) {
+      ids.add(tie.homeClubId);
+      ids.add(tie.awayClubId);
+      assert.equal(youthLeagueIds.has(clubsById.get(tie.homeClubId)!.leagueId), false, `${c.name} must not include youth clubs`);
+      assert.equal(youthLeagueIds.has(clubsById.get(tie.awayClubId)!.leagueId), false, `${c.name} must not include youth clubs`);
+      assert.ok(tie.date && tie.date.startsWith('2026-'), `${c.name} tie should have 2026 schedule date`);
+    }
+    return ids;
+  });
+
+  // Zero overlap between UCL, UEL, and UECL starting pools
+  for (const id of clubSets[0]) {
+    assert.equal(clubSets[1].has(id), false, `Club ${id} appeared in both UCL and UEL`);
+    assert.equal(clubSets[2].has(id), false, `Club ${id} appeared in both UCL and UECL`);
+  }
+  for (const id of clubSets[1]) {
+    assert.equal(clubSets[2].has(id), false, `Club ${id} appeared in both UEL and UECL`);
+  }
+
+  // 16-team continental competitions start in September
+  assert.ok(ucl.rounds[0].ties[0].date.startsWith('2026-09-'));
+  assert.ok(uel.rounds[0].ties[0].date.startsWith('2026-09-') || uel.rounds[0].ties[0].date.startsWith('2026-11-'));
+
+  // Advancing a full round creates the next round cleanly
+  advanceCupRound(ucl, clubsById, world.aiPlayers, 'none', '2026-09-20', 777, true);
+  assert.equal(ucl.currentRoundIndex, 1);
+  assert.equal(ucl.rounds[1].ties.length, 4);
+});
+
+test('International tournaments cover Nations League, EURO, Copa, AFCON, Asian Cup, Gold Cup & cycle editions', () => {
+  const world = generateFootballWorld(2026, 424242);
+  const tournaments = createInternationalTournaments(world.countries, 2026, 20260904);
+  const ids = new Set(tournaments.map((t) => t.id));
+  for (const expected of [
+    'intl_uefa_nations_league',
+    'intl_uefa_euro',
+    'intl_copa_america',
+    'intl_afcon',
+    'intl_asian_cup',
+    'intl_gold_cup',
+    'intl_ofc_nations',
+  ]) {
+    assert.ok(ids.has(expected), `Missing international tournament ${expected}`);
+  }
+
+  let nl = tournaments.find((t) => t.id === 'intl_uefa_nations_league')!;
+  assert.equal(nl.editionLabel, '2026/27');
+  assert.equal(nl.teams.length, 16);
+  assert.equal(nl.groupMatches.length, 24);
+  assert.ok(nl.groupMatches.every((m) => Boolean(m.date)));
+
+  nl = simulateIntlTournamentGroupStage(nl, 501);
+  assert.equal(nl.phase, 'Knockout');
+  assert.equal(nl.knockoutMatches.filter((m) => m.stage === 'SF').length, 2);
+
+  nl = advanceIntlTournamentKnockoutRound(nl, 502);
+  nl = advanceIntlTournamentKnockoutRound(nl, 503);
+  assert.equal(nl.phase, 'Completed');
+  assert.ok(nl.championName);
+
+  const nextNl = advanceToNextIntlEdition(nl, world.countries, 504);
+  assert.equal(nextNl.editionLabel, '2028/29');
+  assert.equal(nextNl.phase, 'GroupStage');
+  assert.equal(nextNl.history.length, 1);
+  assert.equal(nextNl.history[0].champion, nl.championName);
+});
+
+test('Legacy saves hydrate internationalTournaments and buildUserUpcomingFixtures merges user cup ties', () => {
+  const career = createNewCareer(createRandomQuickStartConfig(createRng(12345)));
+  const legacyObj = JSON.parse(exportCareerJson(career));
+  delete legacyObj.internationalTournaments;
+  const imported = importCareerJson(JSON.stringify(legacyObj));
+  assert.ok(imported.state, imported.error);
+  assert.ok(imported.state.internationalTournaments.length >= 7);
+
+  // Inject user club into first tie of UCL round 0 and confirm it appears in upcomingFixtures
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const ucl = career.competitions.find((c) => c.id === 'cont_ucl')!;
+  ucl.rounds[0].ties[0].homeClubId = userClub.id;
+  ucl.rounds[0].ties[0].date = career.currentDate;
+  ucl.rounds[0].ties[0].played = false;
+
+  const upcoming = buildUserUpcomingFixtures(
+    career.leagues,
+    userClub,
+    'First Team',
+    career.clubs,
+    career.currentDate,
+    career.competitions
+  );
+  assert.ok(upcoming.some((f) => f.competitionId === 'cont_ucl' && f.competitionType === 'Continental'));
+});
+
+test('Tournament rounds cannot be simulated before their scheduled date is reached', () => {
+  const world = generateFootballWorld(2026, 424242);
+  const clubsById = new Map(world.clubs.map((c) => [c.id, c]));
+
+  // 1. UCL Round of 16 scheduled for 2026-09-16 is locked on 2026-08-10
+  const comps = buildWorldCompetitions(world.countries, world.clubs, world.leagues, 2026, createRng(55));
+  const ucl = comps.find((c) => c.id === 'cont_ucl')!;
+  const earlyGate = canSimulateCupRound(ucl, '2026-08-10');
+  assert.equal(earlyGate.allowed, false);
+  assert.equal(earlyGate.unlockDate, '2026-09-16');
+
+  advanceCupRound(ucl, clubsById, world.aiPlayers, 'none', '2026-08-10', 777, true);
+  assert.equal(ucl.rounds[0].ties.every((t) => !t.played), true, 'advanceCupRound must not simulate ties before their date');
+  assert.equal(ucl.currentRoundIndex, 0);
+
+  const onDateGate = canSimulateCupRound(ucl, '2026-09-16');
+  assert.equal(onDateGate.allowed, true);
+  advanceCupRound(ucl, clubsById, world.aiPlayers, 'none', '2026-09-16', 777, true);
+  assert.equal(ucl.currentRoundIndex, 1);
+
+  // 2. World Cup 2030 is locked in 2026 and unlocks once its final group date arrives
+  let wc2030 = createInitialWorldCup(world.countries, 2030, '48-Team');
+  const wcEarly = canSimulateWorldCupStage(wc2030, '2026-08-10');
+  assert.equal(wcEarly.allowed, false);
+  assert.ok(wcEarly.unlockDate && wcEarly.unlockDate.startsWith('2030-06-'));
+  assert.equal(canSimulateWorldCupStage(wc2030, wcEarly.unlockDate!).allowed, true);
+
+  wc2030 = simulateWorldCupGroupStage(wc2030, 888);
+  const wcKoEarly = canSimulateWorldCupStage(wc2030, '2030-06-25');
+  assert.equal(wcKoEarly.allowed, false);
+  assert.ok(wcKoEarly.unlockDate && wcKoEarly.unlockDate > '2030-06-25');
+
+  // 3. UEFA Nations League 2026/27 is locked in August 2026 and unlocks on its final group matchday
+  const intl = createInternationalTournaments(world.countries, 2026, 20260904);
+  let nl = intl.find((t) => t.id === 'intl_uefa_nations_league')!;
+  const nlEarly = canSimulateIntlTournamentStage(nl, '2026-08-10');
+  assert.equal(nlEarly.allowed, false);
+  assert.ok(nlEarly.unlockDate && nlEarly.unlockDate > '2026-08-10');
+  assert.equal(canSimulateIntlTournamentStage(nl, nlEarly.unlockDate!).allowed, true);
+
+  nl = simulateIntlTournamentGroupStage(nl, 999);
+  const nlKoEarly = canSimulateIntlTournamentStage(nl, '2026-12-01');
+  assert.equal(nlKoEarly.allowed, false);
+  assert.ok(nlKoEarly.unlockDate && nlKoEarly.unlockDate.startsWith('2027-06-'));
+});
 

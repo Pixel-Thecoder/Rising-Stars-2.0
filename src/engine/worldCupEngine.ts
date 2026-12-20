@@ -10,13 +10,123 @@ import { createRng, pick } from '../data/worldDatabase';
 const GROUP_LETTERS_48 = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'];
 const GROUP_LETTERS_32 = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
+const WORLD_CUP_HOSTS: Record<number, string> = {
+  2026: 'USA / Mexico / Canada',
+  2030: 'Spain / Portugal / Morocco',
+  2034: 'Saudi Arabia',
+  2038: 'Australia / New Zealand',
+  2042: 'England / Ireland',
+  2046: 'Brazil / Argentina',
+};
+
+const ROTATING_HOSTS = [
+  'Spain / Portugal / Morocco',
+  'Saudi Arabia',
+  'Australia / New Zealand',
+  'England / Ireland',
+  'Brazil / Argentina',
+  'Japan / South Korea',
+];
+
+export function getWorldCupHost(year: number): string {
+  if (WORLD_CUP_HOSTS[year]) return WORLD_CUP_HOSTS[year];
+  const idx = Math.abs(Math.floor((year - 2030) / 4)) % ROTATING_HOSTS.length;
+  return ROTATING_HOSTS[idx];
+}
+
+export function getUpcomingWorldCupEditions(
+  fromYear: number,
+  count = 3
+): { year: number; host: string; dateWindow: string; formatNote: string }[] {
+  const firstYear = fromYear % 4 === 2 ? fromYear : fromYear + ((6 - (fromYear % 4)) % 4);
+  const list: { year: number; host: string; dateWindow: string; formatNote: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const year = firstYear + i * 4;
+    list.push({
+      year,
+      host: getWorldCupHost(year),
+      dateWindow: `Jun 11 – Jul 19, ${year}`,
+      formatNote: year === 2030 ? '48-Team Centenary Edition' : '48-Team Final Tournament',
+    });
+  }
+  return list;
+}
+
+export function getWorldCupMatchDate(
+  year: number,
+  stage: WorldCupMatch['stage'],
+  matchIndex = 0
+): string {
+  // Base June 11 for Group stage, progressing realistically to July 19 Final
+  const stageOffsets: Record<WorldCupMatch['stage'], number> = {
+    Group: 0,
+    R32: 17,
+    R16: 23,
+    QF: 28,
+    SF: 33,
+    ThirdPlace: 37,
+    Final: 38,
+  };
+  const base = new Date(Date.UTC(year, 5, 11)); // June 11
+  const spread =
+    stage === 'Group'
+      ? (matchIndex % 3) * 5 + Math.floor(matchIndex / 12) % 4
+      : stage === 'R32'
+        ? Math.floor(matchIndex / 4)
+        : stage === 'R16'
+          ? Math.floor(matchIndex / 2)
+          : stage === 'QF'
+            ? Math.floor(matchIndex / 2)
+            : stage === 'SF'
+              ? matchIndex
+              : 0;
+  base.setUTCDate(base.getUTCDate() + stageOffsets[stage] + spread);
+  return base.toISOString().slice(0, 10);
+}
+
+export function getWorldCupRunnerUpName(wc: WorldCupTournament): string {
+  const finalMatch = wc.knockoutMatches.find((m) => m.stage === 'Final' && m.played);
+  if (!finalMatch) return 'Finalist';
+  return finalMatch.winnerId === finalMatch.homeId ? finalMatch.awayName : finalMatch.homeName;
+}
+
+export function getWorldCupStageUnlockDate(wc: WorldCupTournament): string | null {
+  if (wc.phase === 'GroupStage') {
+    const dates = wc.groupMatches
+      .filter((m) => !m.played && Boolean(m.date))
+      .map((m) => m.date!)
+      .sort();
+    return dates.length > 0 ? dates[dates.length - 1] : `${wc.year}-06-28`;
+  }
+  if (wc.phase === 'Knockout') {
+    const stageOrder: WorldCupMatch['stage'][] = ['R32', 'R16', 'QF', 'SF', 'Final'];
+    for (const st of stageOrder) {
+      const unplayed = wc.knockoutMatches.filter((m) => m.stage === st && !m.played);
+      if (unplayed.length > 0) {
+        const dates = unplayed.map((m) => m.date).filter((d): d is string => Boolean(d)).sort();
+        return dates.length > 0 ? dates[dates.length - 1] : getWorldCupMatchDate(wc.year, st, 0);
+      }
+    }
+  }
+  return null;
+}
+
+export function canSimulateWorldCupStage(
+  wc: WorldCupTournament,
+  currentDate: string
+): { allowed: boolean; unlockDate: string | null } {
+  const unlockDate = getWorldCupStageUnlockDate(wc);
+  if (!unlockDate) return { allowed: false, unlockDate: null };
+  return { allowed: currentDate >= unlockDate, unlockDate };
+}
+
 export function createInitialWorldCup(
   countries: Country[],
   year = 2026,
   format: '48-Team' | '32-Team' = '48-Team',
-  seed = 20260611
+  seed?: number
 ): WorldCupTournament {
-  const rng = createRng(seed);
+  const rng = createRng(seed ?? year * 10000 + 611);
   const sortedByRank = [...countries].sort((a, b) => a.fifaRanking - b.fifaRanking);
 
   // Build regional qualification standings snapshot
@@ -97,6 +207,7 @@ export function createInitialWorldCup(
         id: `wc_${year}_g${g}_${mNum}`,
         stage: 'Group',
         group: g,
+        date: getWorldCupMatchDate(year, 'Group', mNum - 1),
         matchNumber: mNum++,
         homeId: gTeams[i].countryId,
         awayId: gTeams[j].countryId,
@@ -112,7 +223,7 @@ export function createInitialWorldCup(
   return {
     year,
     format,
-    hostCountry: year === 2026 ? 'USA / Mexico / Canada' : year === 2030 ? 'Spain / Portugal / Morocco' : 'Global Host',
+    hostCountry: getWorldCupHost(year),
     phase: 'GroupStage',
     teams,
     groupMatches,
@@ -269,6 +380,7 @@ export function simulateWorldCupGroupStage(
     knockoutMatches.push({
       id: `wc_${wc.year}_${firstStage}_${i + 1}`,
       stage: firstStage,
+      date: getWorldCupMatchDate(wc.year, firstStage, i),
       matchNumber: i + 1,
       homeId: t1.countryId,
       awayId: t2.countryId,
@@ -334,6 +446,7 @@ export function advanceWorldCupKnockoutRound(
       wc.knockoutMatches.push({
         id: `wc_${wc.year}_${nextStage}_${i / 2 + 1}`,
         stage: nextStage,
+        date: getWorldCupMatchDate(wc.year, nextStage, i / 2),
         matchNumber: i / 2 + 1,
         homeId: winners[i].countryId,
         awayId: winners[i + 1].countryId,
@@ -355,6 +468,7 @@ export function advanceWorldCupKnockoutRound(
         wc.knockoutMatches.push({
           id: `wc_${wc.year}_ThirdPlace_1`,
           stage: 'ThirdPlace',
+          date: getWorldCupMatchDate(wc.year, 'ThirdPlace', 0),
           matchNumber: 1,
           homeId: losers[0].countryId,
           awayId: losers[1].countryId,

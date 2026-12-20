@@ -1,6 +1,7 @@
 import { GameState, SaveSlotMetadata } from '../types/game';
 import { createInitialSignatureMoves } from './signatureMovesEngine';
 import { computeAllLeagueRankings } from './leagueRankingEngine';
+import { createInternationalTournaments } from './internationalTournamentsEngine';
 
 const DB_NAME = 'rising_star_v8_db';
 const DB_VERSION = 1;
@@ -221,6 +222,10 @@ export function hydrateV10Defaults(raw: GameState): GameState {
     },
     leagueRankings,
     leagueRankingHistory: Array.isArray(raw.leagueRankingHistory) ? raw.leagueRankingHistory : [],
+    internationalTournaments:
+      Array.isArray(raw.internationalTournaments) && raw.internationalTournaments.length > 0
+        ? raw.internationalTournaments
+        : createInternationalTournaments(raw.countries || [], raw.season || 2026),
   };
   return hydrated;
 }

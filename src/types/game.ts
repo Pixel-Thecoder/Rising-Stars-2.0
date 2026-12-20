@@ -777,6 +777,7 @@ export interface WorldCupMatch {
   id: string;
   stage: 'Group' | 'R32' | 'R16' | 'QF' | 'SF' | 'ThirdPlace' | 'Final';
   group?: string;
+  date?: string; // YYYY-MM-DD
   matchNumber: number;
   homeId: string;
   awayId: string;
@@ -818,6 +819,35 @@ export interface WorldCupTournament {
     gd: number;
     qualified: boolean;
   }[]>;
+}
+
+export type InternationalTournamentKind =
+  | 'Nations League'
+  | 'EURO'
+  | 'Copa America'
+  | 'AFCON'
+  | 'Asian Cup'
+  | 'Gold Cup'
+  | 'OFC Nations Cup';
+
+export interface InternationalTournament {
+  id: string;
+  name: string;
+  kind: InternationalTournamentKind;
+  confederation: Confederation;
+  year: number;
+  editionLabel: string; // e.g. "2026/27" or "2028"
+  cycleYears: number;
+  hostCountry: string;
+  dateWindow: string; // e.g. "Sep 2026 – Jun 2027"
+  phase: 'GroupStage' | 'Knockout' | 'Completed';
+  teams: WorldCupTeamEntry[];
+  groupMatches: WorldCupMatch[];
+  knockoutMatches: WorldCupMatch[];
+  championId?: string;
+  championName?: string;
+  runnerUpName?: string;
+  history: { year: number; editionLabel: string; champion: string; runnerUp: string }[];
 }
 
 export interface CareerSeasonSnapshot {
@@ -1019,6 +1049,7 @@ export interface GameState {
   achievementsUnlocked: string[];
   worldCup: WorldCupTournament;
   worldCupHistory: { year: number; champion: string; runnerUp: string; goldenBoot: string; goldenBall: string }[];
+  internationalTournaments: InternationalTournament[];
   lastTrainingDate?: string;
 }
 

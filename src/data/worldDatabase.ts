@@ -186,18 +186,47 @@ export function buildCupDraw(
         ? ['Quarter-Finals', 'Semi-Finals', 'Final']
         : ['Semi-Finals', 'Final'];
 
-  const firstRoundTies: CupTie[] = [];
-  const startMonth = compSeed.type === 'Continental' ? 1 : 10;
-  const startYear = compSeed.type === 'Continental' ? seasonYear + 1 : seasonYear;
-  const baseDate = new Date(Date.UTC(startYear, startMonth, 12)).toISOString().slice(0, 10);
+  const isContinental = compSeed.type === 'Continental' || compSeed.type === 'Youth Continental';
+  const scheduleDates =
+    bracketSize === 16
+      ? isContinental
+        ? [
+            new Date(Date.UTC(seasonYear, 8, 16)).toISOString().slice(0, 10), // R16 - Sep
+            new Date(Date.UTC(seasonYear + 1, 1, 18)).toISOString().slice(0, 10), // QF - Feb
+            new Date(Date.UTC(seasonYear + 1, 3, 15)).toISOString().slice(0, 10), // SF - Apr
+            new Date(Date.UTC(seasonYear + 1, 4, 30)).toISOString().slice(0, 10), // Final - May
+          ]
+        : [
+            new Date(Date.UTC(seasonYear, 9, 28)).toISOString().slice(0, 10), // Oct
+            new Date(Date.UTC(seasonYear + 1, 0, 22)).toISOString().slice(0, 10), // Jan
+            new Date(Date.UTC(seasonYear + 1, 2, 18)).toISOString().slice(0, 10), // Mar
+            new Date(Date.UTC(seasonYear + 1, 4, 22)).toISOString().slice(0, 10), // May
+          ]
+      : bracketSize === 8
+        ? isContinental
+          ? [
+              new Date(Date.UTC(seasonYear, 10, 5)).toISOString().slice(0, 10), // Nov
+              new Date(Date.UTC(seasonYear + 1, 2, 11)).toISOString().slice(0, 10), // Mar
+              new Date(Date.UTC(seasonYear + 1, 4, 28)).toISOString().slice(0, 10), // May
+            ]
+          : [
+              new Date(Date.UTC(seasonYear, 11, 10)).toISOString().slice(0, 10), // Dec
+              new Date(Date.UTC(seasonYear + 1, 2, 4)).toISOString().slice(0, 10), // Mar
+              new Date(Date.UTC(seasonYear + 1, 4, 18)).toISOString().slice(0, 10), // May
+            ]
+        : [
+            new Date(Date.UTC(seasonYear + 1, 2, 18)).toISOString().slice(0, 10), // Mar
+            new Date(Date.UTC(seasonYear + 1, 4, 20)).toISOString().slice(0, 10), // May
+          ];
 
+  const firstRoundTies: CupTie[] = [];
   for (let i = 0; i < selected.length; i += 2) {
     if (!selected[i] || !selected[i + 1]) continue;
     firstRoundTies.push({
-      id: `tie_${compSeed.id}_r0_${i / 2}`,
+      id: `tie_${compSeed.id}_${seasonYear}_r0_${i / 2}`,
       homeClubId: selected[i].id,
       awayClubId: selected[i + 1].id,
-      date: baseDate,
+      date: scheduleDates[0],
       played: false,
     });
   }
@@ -229,6 +258,111 @@ export interface GeneratedWorld {
   competitions: Competition[];
 }
 
+const CLUB_STOP_WORDS = new Set([
+  'fc', 'sc', 'cf', 'ac', 'as', 'us', 'ss', 'sv', 'sd', 'cd', 'ud', 'rc', 'ca', 'ec',
+  'kv', 'krc', 'rsc', 'kaa', 'pfc', 'sk', 'fk', 'vv', 'ogc', 'rb', 'vfb', 'vfl', 'osc',
+  'cp', 'al', 'club', 'real', 'inter', 'athletic', 'atletico', 'sporting', 'united',
+  'city', 'town', 'rovers', 'wanderers', 'albion', 'county', 'thistle', 'calcio',
+  'dynamo', 'hyundai', 'saudi', 'de', 'la', 'el', 'vitoria', 'royal', 'olympique',
+  'borussia', 'eintracht', 'bayer', 'red', 'diamonds', 'frontale', 'antlers', 'marinos',
+  'steelers', 'hd', 'victory', 'mariners', 'sounders', 'crew', 'galaxy', 'tigres',
+  'uanl', 'chivas', 'saint-germain', 'spurs', 'hotspur', 'forest', 'villa', 'f',
+  '1', '04', '1860', '2', 'ii', 'u18', 'u19', 'u21', 'u23', 'b', 'juv', 'primavera',
+]);
+
+const CITY_STEM_ALIASES: Record<string, string> = {
+  bruges: 'brugge',
+  cologne: 'koln',
+  seville: 'sevilla',
+  lisbon: 'lisboa',
+  milan: 'milano',
+  turin: 'torino',
+  rome: 'roma',
+  naples: 'napoli',
+  florence: 'fiorentina',
+  genoa: 'genova',
+  munich: 'munchen',
+  ghent: 'gent',
+  antwerp: 'antwerpen',
+};
+
+const EXTRA_CITIES_BY_COUNTRY: Record<string, string[]> = {
+  eng: ['Blackburn', 'Plymouth', 'Oxford', 'Luton', 'Portsmouth', 'Shrewsbury', 'Northampton', 'Cambridge', 'Rotherham', 'Fleetwood', 'Cheltenham', 'Burton', 'Morecambe', 'Bradford', 'Doncaster', 'Harrogate', 'Mansfield', 'Barrow', 'Tranmere', 'Wimbledon', 'Bromley', 'Chesterfield', 'Gateshead'],
+  esp: ['Valladolid', 'Santander', 'Albacete', 'Cartagena', 'Cordoba', 'Gijon', 'Oviedo', 'Cadiz', 'Almeria', 'Malaga', 'Elche', 'Huesca', 'Burgos', 'Tenerife', 'Las Palmas', 'Pamplona', 'Palma', 'Granada', 'Vigo', 'Getafe', 'Girona', 'Zaragoza', 'Logrono', 'Salamanca', 'Badajoz', 'Toledo'],
+  ger: ['Bremen', 'Mainz', 'Augsburg', 'Bochum', 'Hoffenheim', 'Heidenheim', 'Monchengladbach', 'Kiel', 'Bielefeld', 'Dresden', 'Rostock', 'Hannover', 'Nurnberg', 'Karlsruhe', 'Dusseldorf', 'Paderborn', 'Magdeburg', 'Darmstadt', 'Furth', 'Elversberg', 'Kaiserslautern', 'Ulm', 'Regensburg', 'Braunschweig', 'Osnabruck'],
+  ita: ['Udine', 'Verona', 'Parma', 'Cagliari', 'Lecce', 'Monza', 'Empoli', 'Como', 'Venice', 'Torino', 'Genova', 'Palermo', 'Bari', 'Brescia', 'Modena', 'La Spezia', 'Salerno', 'Frosinone', 'Cesena', 'Pisa', 'Cremona', 'Sassuolo', 'Catania', 'Padova', 'Vicenza', 'Trieste'],
+  fra: ['Rennes', 'Brest', 'Strasbourg', 'Toulouse', 'Nantes', 'Montpellier', 'Reims', 'Auxerre', 'Angers', 'Le Havre', 'Saint-Etienne', 'Metz', 'Lorient', 'Bordeaux', 'Caen', 'Guingamp', 'Bastia', 'Grenoble', 'Amiens', 'Troyes', 'Ajaccio', 'Dunkerque', 'Sochaux', 'Nancy', 'Dijon', 'Nimes'],
+  por: ['Famalicao', 'Coimbra', 'Faro', 'Madeira', 'Estoril', 'Arouca', 'Barcelos', 'Moreira', 'Vila do Conde', 'Amadora', 'Aveiro', 'Viseu', 'Portimao', 'Chaves', 'Vizela', 'Tondela', 'Penafiel', 'Feira', 'Matosinhos', 'Mafra', 'Torres Vedras', 'Setubal', 'Leiria', 'Covilha', 'Fafe', 'Varzim'],
+  ned: ['Heerenveen', 'Groningen', 'Zwolle', 'Breda', 'Nijmegen', 'Arnhem', 'Sittard', 'Tilburg', 'Almelo', 'Deventer', 'Waalwijk', 'Volendam', 'Leeuwarden', 'The Hague', 'Doetinchem', 'Emmen', 'Venlo', 'Kerkrade', 'Dordrecht', 'Velsen', 'Helmond', 'Maastricht', 'Oss'],
+  sco: ['Kilmarnock', 'Motherwell', 'Paisley', 'Dingwall', 'Perth', 'Dundee', 'Falkirk', 'Livingston', 'Ayr', 'Dunfermline', 'Greenock', 'Hamilton', 'Inverness', 'Stirling', 'Arbroath', 'Cove', 'Montrose'],
+  bel: ['Charleroi', 'Mechelen', 'Leuven', 'Kortrijk', 'Westerlo', 'Sint-Truiden', 'Liege', 'Ostend', 'Beveren', 'Lommel', 'Deinze', 'Lier', 'Eupen', 'Lokeren', 'Seraing', 'Mons', 'Tournai', 'Namur'],
+  tur: ['Samsun', 'Konya', 'Antalya', 'Gaziantep', 'Kayseri', 'Sivas', 'Alanya', 'Kasimpasa', 'Eyup', 'Rize', 'Adana', 'Bursa', 'Ankara', 'Izmir', 'Erzurum', 'Kocaeli', 'Sakarya', 'Manisa', 'Bolu', 'Corum', 'Bandirma', 'Hatay', 'Bodrum'],
+  rus: ['Kazan', 'Rostov', 'Samara', 'Voronezh', 'Grozny', 'Orenburg', 'Nizhny Novgorod', 'Khimki', 'Makhachkala', 'Tula', 'Sochi', 'Kaliningrad', 'Yekaterinburg', 'Volgograd', 'Krasnoyarsk', 'Yaroslavl', 'Khabarovsk', 'Astrakhan', 'Chelyabinsk'],
+  bra: ['Fortaleza', 'Recife', 'Salvador', 'Curitiba', 'Florianopolis', 'Goiania', 'Belem', 'Cuiaba', 'Campinas', 'Chapeco', 'Maceio', 'Natal', 'Manaus', 'Ribeirao Preto', 'Braganca', 'Caxias do Sul', 'Juiz de Fora', 'Joinville', 'Londrina', 'Vitoria'],
+  arg: ['Rosario', 'La Plata', 'Cordoba', 'Mendoza', 'Lanus', 'Tigre', 'Santa Fe', 'Tucuman', 'Quilmes', 'Bahia Blanca', 'Mar del Plata', 'Parana', 'Banfield', 'Huracan', 'Talleres', 'Defensa', 'Platense', 'Sarmiento', 'Godoy Cruz', 'Junin'],
+  usa: ['Cincinnati', 'Austin', 'Philadelphia', 'Orlando', 'Portland', 'Dallas', 'Nashville', 'Charlotte', 'Houston', 'Denver', 'Salt Lake', 'Kansas City', 'Minnesota', 'San Jose', 'San Diego', 'St. Louis', 'Chicago', 'Boston', 'Toronto', 'Montreal', 'Vancouver', 'Washington'],
+  mex: ['Toluca', 'Pachuca', 'Leon', 'Puebla', 'Tijuana', 'Queretaro', 'Juarez', 'Mazatlan', 'San Luis', 'Torreon', 'Aguascalientes', 'Morelia', 'Cancun', 'Oaxaca', 'Celaya', 'Merida', 'Hermosillo', 'Veracruz', 'Culiacan', 'Zacatecas'],
+  jpn: ['Hiroshima', 'Osaka', 'Nagoya', 'Sapporo', 'Fukuoka', 'Shizuoka', 'Sendai', 'Niigata', 'Kyoto', 'Kashiwa', 'Iwata', 'Nagasaki', 'Chiba', 'Okayama', 'Oita', 'Kofu', 'Tokushima', 'Yamagata', 'Machida', 'Tosu'],
+  kor: ['Gangwon', 'Gimcheon', 'Suwon', 'Gwangju', 'Jeju', 'Daejeon', 'Daegu', 'Incheon', 'Busan', 'Anyang', 'Asan', 'Bucheon', 'Gimpo', 'Seongnam', 'Cheonan', 'Changwon', 'Cheongju'],
+  ksa: ['Dammam', 'Buraydah', 'Mecca', 'Khobar', 'Abha', 'Tabuk', 'Taif', 'Hofuf', 'Hail', 'Najran', 'Jazan', 'Yanbu', 'Qatif', 'Medina', 'Sakaka', 'Baha'],
+  egy: ['Ismailia', 'Port Said', 'Giza', 'El Mahalla', 'Aswan', 'Suez', 'Tanta', 'Mansoura', 'Qena', 'Asyut', 'Alexandria', 'Luxor', 'Fayoum', 'Damanhour', 'Minya', 'Beni Suef', 'Damietta', 'Zagazig'],
+  mar: ['Tangier', 'Fez', 'Agadir', 'Marrakesh', 'Tetouan', 'Oujda', 'Kenitra', 'Sale', 'El Jadida', 'Meknes', 'Safi', 'Khouribga', 'Mohammedia', 'Settat', 'Nador', 'Berrechid'],
+  aus: ['Brisbane', 'Adelaide', 'Perth', 'Newcastle', 'Wellington', 'Auckland', 'Macarthur', 'Geelong', 'Canberra', 'Hobart', 'Gold Coast', 'Wollongong', 'Darwin', 'Cairns', 'Townsville', 'Parramatta'],
+};
+
+const FALLBACK_DISTRICTS = [
+  'Northgate', 'Eastwood', 'Westbridge', 'Southport', 'Riverside', 'Highfield',
+  'Greenbank', 'Oakridge', 'Harborview', 'Hillcrest', 'Silverdale', 'Kingsley',
+  'Meadowbrook', 'Millbrook', 'Redwood', 'Stonebridge', 'Fairview', 'Brookside',
+];
+
+export function normalizeClubStem(name: string): string {
+  const cleaned = name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\bal-/g, 'al ')
+    .replace(/[^a-z0-9\s-]/g, ' ');
+  const tokens = cleaned
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !CLUB_STOP_WORDS.has(t))
+    .map((t) => CITY_STEM_ALIASES[t] ?? t);
+  if (tokens.length === 0) {
+    return cleaned.replace(/[^a-z0-9]/g, '');
+  }
+  return tokens.join(' ');
+}
+
+function makeUniqueShortName(candidateName: string, usedShortNames: Set<string>): string {
+  const alpha = candidateName.replace(/[^A-Za-z]/g, '').toUpperCase();
+  const base = (alpha.slice(0, 3) || 'CLB').padEnd(3, 'X');
+  if (!usedShortNames.has(base)) return base;
+
+  const words = candidateName
+    .split(/[^A-Za-z]+/)
+    .filter((w) => w.length > 0)
+    .map((w) => w.toUpperCase());
+
+  if (words.length >= 2) {
+    const initials = words.map((w) => w[0]).join('').slice(0, 3);
+    if (initials.length === 3 && !usedShortNames.has(initials)) return initials;
+    const alt = (words[0].slice(0, 2) + words[1][0]).slice(0, 3);
+    if (alt.length === 3 && !usedShortNames.has(alt)) return alt;
+  }
+
+  for (let i = 2; i < alpha.length; i++) {
+    const alt = alpha.slice(0, 2) + alpha[i];
+    if (!usedShortNames.has(alt)) return alt;
+  }
+
+  for (let n = 2; n <= 9; n++) {
+    const alt = base.slice(0, 2) + String(n);
+    if (!usedShortNames.has(alt)) return alt;
+  }
+
+  return base;
+}
+
 export function generateFootballWorld(seasonStartYear: number, seed = 20260801): GeneratedWorld {
   const rng = createRng(seed);
   const countries: Country[] = ALL_COUNTRIES.map((c) => ({ ...c }));
@@ -246,11 +380,20 @@ export function generateFootballWorld(seasonStartYear: number, seed = 20260801):
     const country = countryById.get(lSeed.countryId)!;
     const leagueClubs: Club[] = [];
     const usedNames = new Set<string>();
+    const usedStems = new Set<string>();
+    const usedShortNames = new Set<string>();
+    const realNormNames: string[] = [];
+
+    const normalizePlain = (s: string) =>
+      s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 
     // 1. Add real clubs defined in seed
     for (const rc of lSeed.realClubs) {
       if (leagueClubs.length >= lSeed.clubCount) break;
-      usedNames.add(rc.name);
+      usedNames.add(rc.name.toLowerCase());
+      usedStems.add(normalizeClubStem(rc.name));
+      usedShortNames.add(rc.shortName.toUpperCase());
+      realNormNames.push(normalizePlain(rc.name));
       const clubId = `club_${lSeed.id}_${clubSeq++}`;
       const manager: ManagerProfile = {
         id: `mgr_${clubId}`,
@@ -290,25 +433,56 @@ export function generateFootballWorld(seasonStartYear: number, seed = 20260801):
       leagueClubs.push(club);
     }
 
-    // 2. Fill remaining clubs up to lSeed.clubCount
+    // 2. Fill remaining clubs up to lSeed.clubCount without duplicating names or city stems
+    const candidateCities = [
+      ...lSeed.cityPool,
+      ...(lSeed.isYouth ? [] : EXTRA_CITIES_BY_COUNTRY[lSeed.countryId] ?? []),
+      ...FALLBACK_DISTRICTS,
+    ];
     let cityIdx = 0;
     while (leagueClubs.length < lSeed.clubCount) {
-      const city = lSeed.cityPool[cityIdx % lSeed.cityPool.length];
-      cityIdx++;
+      let city = '';
+      let stem = '';
+      while (cityIdx < candidateCities.length) {
+        const nextCity = candidateCities[cityIdx++];
+        const nextStem = normalizeClubStem(nextCity);
+        const nextPlain = normalizePlain(nextCity);
+        const clashesReal =
+          !lSeed.isYouth &&
+          realNormNames.some(
+            (rn) =>
+              (nextPlain.length >= 4 && rn.includes(nextPlain)) ||
+              (nextStem.length >= 4 && rn.includes(nextStem))
+          );
+        if (!usedStems.has(nextStem) && !usedNames.has(nextCity.toLowerCase()) && !clashesReal) {
+          city = nextCity;
+          stem = nextStem;
+          break;
+        }
+      }
+      if (!city) {
+        const fallback = `${FALLBACK_DISTRICTS[leagueClubs.length % FALLBACK_DISTRICTS.length]} ${leagueClubs.length + 1}`;
+        city = fallback;
+        stem = normalizeClubStem(fallback);
+      }
+
       const suffix = lSeed.suffixPool[0] === '' ? '' : ` ${pick(lSeed.suffixPool, rng)}`;
       let candidateName = suffix === ' Al-' ? `Al-${city}` : `${city}${suffix}`.trim();
-      if (usedNames.has(candidateName)) {
+      if (usedNames.has(candidateName.toLowerCase())) {
         candidateName = `${city} Athletic`;
       }
-      if (usedNames.has(candidateName)) {
+      if (usedNames.has(candidateName.toLowerCase())) {
         candidateName = `${city} Town ${leagueClubs.length + 1}`;
       }
-      usedNames.add(candidateName);
+      usedNames.add(candidateName.toLowerCase());
+      usedStems.add(stem);
+      usedStems.add(normalizeClubStem(candidateName));
 
       const clubId = `club_${lSeed.id}_${clubSeq++}`;
       const baseRep = Math.max(38, Math.min(92, lSeed.reputation - randInt(0, 12, rng)));
       const palette = pick(PALETTE_PAIRS, rng);
-      const shortRaw = candidateName.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || 'CLB';
+      const shortRaw = makeUniqueShortName(candidateName, usedShortNames);
+      usedShortNames.add(shortRaw);
 
       const manager: ManagerProfile = {
         id: `mgr_${clubId}`,
@@ -452,31 +626,67 @@ export function generateFootballWorld(seasonStartYear: number, seed = 20260801):
     leagues.push(leagueObj);
   }
 
-  // Build Domestic Cups & Continental Competitions
+  const competitions = buildWorldCompetitions(countries, clubs, leagues, seasonStartYear, rng);
+  return { countries, leagues, clubs, aiPlayers, competitions };
+}
+
+export function buildWorldCompetitions(
+  countries: Country[],
+  clubs: Club[],
+  leagues: League[],
+  seasonStartYear: number,
+  rng: () => number
+): Competition[] {
+  const leagueById = new Map(leagues.map((l) => [l.id, l]));
   const competitions: Competition[] = [];
   for (const cupSeed of CUP_SEEDS) {
     let eligible: Club[] = [];
     if (cupSeed.countryId) {
       if (cupSeed.type === 'Youth Cup') {
-        eligible = clubs.filter((c) => c.countryId === cupSeed.countryId && (c.leagueId.includes('u18') || c.leagueId.includes('u19') || c.leagueId.includes('juvenil') || c.leagueId.includes('primavera') || c.reputation >= 72));
+        eligible = clubs.filter(
+          (c) =>
+            c.countryId === cupSeed.countryId &&
+            (c.leagueId.includes('u18') ||
+              c.leagueId.includes('u19') ||
+              c.leagueId.includes('juvenil') ||
+              c.leagueId.includes('primavera') ||
+              c.reputation >= 72)
+        );
       } else {
-        eligible = clubs.filter((c) => c.countryId === cupSeed.countryId && !leagues.find((l) => l.id === c.leagueId)?.isYouth);
+        eligible = clubs.filter(
+          (c) => c.countryId === cupSeed.countryId && !leagueById.get(c.leagueId)?.isYouth
+        );
       }
     } else if (cupSeed.confederation) {
-      const confCountries = new Set(countries.filter((c) => c.confederation === cupSeed.confederation).map((c) => c.id));
-      eligible = clubs.filter((c) => confCountries.has(c.countryId) && !leagues.find((l) => l.id === c.leagueId)?.isYouth);
-      if (cupSeed.id === 'cont_uel') {
-        eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(12, 32);
-      } else if (cupSeed.id === 'cont_uecl') {
-        eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(28, 48);
+      const confCountries = new Set(
+        countries.filter((c) => c.confederation === cupSeed.confederation).map((c) => c.id)
+      );
+      if (cupSeed.type === 'Youth Continental') {
+        eligible = clubs.filter(
+          (c) => confCountries.has(c.countryId) && Boolean(leagueById.get(c.leagueId)?.isYouth)
+        );
+      } else {
+        eligible = clubs.filter(
+          (c) => confCountries.has(c.countryId) && !leagueById.get(c.leagueId)?.isYouth
+        );
+        if (cupSeed.id === 'cont_ucl') {
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(0, 16);
+        } else if (cupSeed.id === 'cont_uel') {
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(16, 32);
+        } else if (cupSeed.id === 'cont_uecl') {
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(32, 48);
+        } else if (cupSeed.id === 'cont_acle' || cupSeed.id === 'cont_lib' || cupSeed.id === 'cont_cafcl') {
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(0, 16);
+        } else if (cupSeed.id === 'cont_acl2' || cupSeed.id === 'cont_sud' || cupSeed.id === 'cont_cafcc') {
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(12, 28);
+        }
       }
     }
     if (eligible.length >= 4) {
       competitions.push(buildCupDraw(cupSeed, eligible, seasonStartYear, rng));
     }
   }
-
-  return { countries, leagues, clubs, aiPlayers, competitions };
+  return competitions;
 }
 
 export function getStartingClubForPathway(

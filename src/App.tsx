@@ -19,6 +19,7 @@ import {
 import {
   acceptTransferOffer,
   advanceCalendarDays,
+  buildUserUpcomingFixtures,
   createNewCareer,
   createRandomQuickStartConfig,
   generateSponsorshipIfEligible,
@@ -29,9 +30,22 @@ import {
   updateMatchModeSetting,
   updateMatchSpeedSetting,
 } from './engine/careerEngine';
+import { advanceCupRound, canSimulateCupRound } from './engine/competitionEngine';
 import { applyTrainingSession } from './engine/playerDevelopment';
 import { applyInterviewResponses, declineInterview } from './engine/interviewEngine';
-import { advanceWorldCupKnockoutRound, simulateWorldCupGroupStage } from './engine/worldCupEngine';
+import {
+  advanceWorldCupKnockoutRound,
+  canSimulateWorldCupStage,
+  createInitialWorldCup,
+  getWorldCupRunnerUpName,
+  simulateWorldCupGroupStage,
+} from './engine/worldCupEngine';
+import {
+  advanceIntlTournamentKnockoutRound,
+  advanceToNextIntlEdition,
+  canSimulateIntlTournamentStage,
+  simulateIntlTournamentGroupStage,
+} from './engine/internationalTournamentsEngine';
 import { evaluateSignatureMovesAfterTraining } from './engine/signatureMovesEngine';
 import { ContextualPromptChoice } from './engine/decisionEngine';
 import {
@@ -330,6 +344,85 @@ export function App() {
         km.homePens = summary.homePenalties;
         km.awayPens = summary.awayPenalties;
         km.winnerId = summary.winnerId;
+      }
+    }
+
+    // Sync played Continental / Domestic Cup tie directly
+    if (summary.competitionType === 'Domestic Cup' || summary.competitionType === 'Continental') {
+      const clubsById = new Map(copy.clubs.map((c) => [c.id, c]));
+      for (const comp of copy.competitions) {
+        const round = comp.rounds[comp.currentRoundIndex];
+        if (!round) continue;
+        const tie = round.ties.find((t) => t.id === summary.fixtureId);
+        if (tie && !tie.played) {
+          tie.played = true;
+          tie.homeGoals = summary.homeGoals;
+          tie.awayGoals = summary.awayGoals;
+          tie.winnerClubId =
+            summary.winnerId || (summary.homeGoals >= summary.awayGoals ? tie.homeClubId : tie.awayClubId);
+          tie.decidedBy = summary.wentToPenalties
+            ? 'Penalties'
+            : summary.wentToExtraTime
+              ? 'Extra Time'
+              : 'Regular';
+          if (summary.wentToPenalties && summary.homePenalties !== undefined && summary.awayPenalties !== undefined) {
+            tie.penaltyScore = `${summary.homePenalties}-${summary.awayPenalties}`;
+          }
+          // Check if the rest of the round is complete; advance draw if so
+          if (round.ties.every((t) => t.played)) {
+            advanceCupRound(comp, clubsById, copy.aiPlayers, copy.player.clubId, copy.currentDate, Date.now(), false);
+          }
+          break;
+        }
+      }
+    }
+
+    // Sync played International tournament fixture (Nations League, EURO, Copa, AFCON, etc.)
+    if (summary.competitionType === 'International') {
+      for (const t of copy.internationalTournaments || []) {
+        const gm = t.groupMatches.find((m) => m.id === summary.fixtureId);
+        if (gm && !gm.played) {
+          gm.played = true;
+          gm.homeGoals = summary.homeGoals;
+          gm.awayGoals = summary.awayGoals;
+          const hTeam = t.teams.find((tm) => tm.countryId === gm.homeId);
+          const aTeam = t.teams.find((tm) => tm.countryId === gm.awayId);
+          if (hTeam && aTeam) {
+            hTeam.played += 1;
+            aTeam.played += 1;
+            hTeam.gf += summary.homeGoals;
+            hTeam.ga += summary.awayGoals;
+            aTeam.gf += summary.awayGoals;
+            aTeam.ga += summary.homeGoals;
+            hTeam.gd = hTeam.gf - hTeam.ga;
+            aTeam.gd = aTeam.gf - aTeam.ga;
+            if (summary.homeGoals > summary.awayGoals) {
+              hTeam.won += 1;
+              hTeam.points += 3;
+              aTeam.lost += 1;
+            } else if (summary.awayGoals > summary.homeGoals) {
+              aTeam.won += 1;
+              aTeam.points += 3;
+              hTeam.lost += 1;
+            } else {
+              hTeam.drawn += 1;
+              aTeam.drawn += 1;
+              hTeam.points += 1;
+              aTeam.points += 1;
+            }
+          }
+          break;
+        }
+        const km = t.knockoutMatches.find((m) => m.id === summary.fixtureId);
+        if (km && !km.played) {
+          km.played = true;
+          km.homeGoals = summary.homeGoals;
+          km.awayGoals = summary.awayGoals;
+          km.homePens = summary.homePenalties;
+          km.awayPens = summary.awayPenalties;
+          km.winnerId = summary.winnerId;
+          break;
+        }
       }
     }
 
@@ -673,7 +766,51 @@ export function App() {
         />
       )}
 
-      {activePage === 'competitions' && <CompetitionsView state={gameState} />}
+      {activePage === 'competitions' && (
+        <CompetitionsView
+          state={gameState}
+          onPlayCupMatch={(fix) => {
+            setOverrideFixture(fix);
+            setActivePage('matchday');
+          }}
+          onSimulateCupRound={(compId) => {
+            const copy: GameState = structuredClone(gameState);
+            const comp = copy.competitions.find((c) => c.id === compId);
+            if (!comp) return;
+            const gate = canSimulateCupRound(comp, copy.currentDate);
+            if (!gate.allowed) {
+              pushToasts([`Cannot simulate ${comp.name} yet — round unlocks on ${gate.unlockDate}.`]);
+              return;
+            }
+            const clubsById = new Map(copy.clubs.map((c) => [c.id, c]));
+            const roundName = comp.rounds[comp.currentRoundIndex]?.name || 'Round';
+            const champMsg = advanceCupRound(
+              comp,
+              clubsById,
+              copy.aiPlayers,
+              copy.player.clubId,
+              copy.currentDate,
+              Date.now(),
+              true
+            );
+            const userClub = clubsById.get(copy.player.clubId);
+            if (userClub) {
+              copy.upcomingFixtures = buildUserUpcomingFixtures(
+                copy.leagues,
+                userClub,
+                copy.player.squadTier,
+                copy.clubs,
+                copy.currentDate,
+                copy.competitions
+              );
+            }
+            setGameState(copy);
+            pushToasts([champMsg || `${comp.name}: ${roundName} simulated!`]);
+            void persistIfAutosave(copy);
+          }}
+          onNavigate={setActivePage}
+        />
+      )}
 
       {activePage === 'world-rankings' && <WorldRankingsView state={gameState} />}
 
@@ -684,26 +821,96 @@ export function App() {
             setOverrideFixture(fix);
             setActivePage('matchday');
           }}
+          onSimulateIntlGroup={(tournamentId) => {
+            const copy: GameState = structuredClone(gameState);
+            const idx = copy.internationalTournaments.findIndex((t) => t.id === tournamentId);
+            if (idx < 0) return;
+            const gate = canSimulateIntlTournamentStage(copy.internationalTournaments[idx], copy.currentDate);
+            if (!gate.allowed) {
+              pushToasts([`Cannot simulate yet — group stage unlocks on ${gate.unlockDate}.`]);
+              return;
+            }
+            const updated = simulateIntlTournamentGroupStage(
+              copy.internationalTournaments[idx],
+              Date.now(),
+              userCountry?.id,
+              `${copy.player.firstName} ${copy.player.surname}`
+            );
+            copy.internationalTournaments[idx] = updated;
+            setGameState(copy);
+            pushToasts([`${updated.name} ${updated.editionLabel}: Group Stage complete — Knockout bracket set!`]);
+            void persistIfAutosave(copy);
+          }}
+          onAdvanceIntlKnockout={(tournamentId) => {
+            const copy: GameState = structuredClone(gameState);
+            const idx = copy.internationalTournaments.findIndex((t) => t.id === tournamentId);
+            if (idx < 0) return;
+            const gate = canSimulateIntlTournamentStage(copy.internationalTournaments[idx], copy.currentDate);
+            if (!gate.allowed) {
+              pushToasts([`Cannot simulate yet — next knockout round unlocks on ${gate.unlockDate}.`]);
+              return;
+            }
+            const updated = advanceIntlTournamentKnockoutRound(
+              copy.internationalTournaments[idx],
+              Date.now(),
+              userCountry?.id,
+              `${copy.player.firstName} ${copy.player.surname}`
+            );
+            copy.internationalTournaments[idx] = updated;
+            setGameState(copy);
+            pushToasts([
+              updated.championName
+                ? `${updated.championName} crowned ${updated.name} ${updated.editionLabel} Champions!`
+                : `${updated.name}: Knockout round simulated!`,
+            ]);
+            void persistIfAutosave(copy);
+          }}
+          onAdvanceNextIntlEdition={(tournamentId) => {
+            const copy: GameState = structuredClone(gameState);
+            const idx = copy.internationalTournaments.findIndex((t) => t.id === tournamentId);
+            if (idx < 0) return;
+            const updated = advanceToNextIntlEdition(
+              copy.internationalTournaments[idx],
+              copy.countries,
+              Date.now()
+            );
+            copy.internationalTournaments[idx] = updated;
+            setGameState(copy);
+            pushToasts([`${updated.name} ${updated.editionLabel} is ready — host: ${updated.hostCountry}!`]);
+            void persistIfAutosave(copy);
+          }}
         />
       )}
 
       {activePage === 'world-cup' && (
         <WorldCupView
+          key={gameState.worldCup.year}
           state={gameState}
           onSimulateGroupStage={() => {
             const copy: GameState = structuredClone(gameState);
+            const gate = canSimulateWorldCupStage(copy.worldCup, copy.currentDate);
+            if (!gate.allowed) {
+              pushToasts([`Cannot simulate yet — World Cup group stage unlocks on ${gate.unlockDate}.`]);
+              return;
+            }
             copy.worldCup = simulateWorldCupGroupStage(
               copy.worldCup,
               Date.now(),
               userCountry?.id,
               `${copy.player.firstName} ${copy.player.surname}`
             );
+            const roundLabel = copy.worldCup.format === '32-Team' ? 'Round of 16' : 'Round of 32';
             setGameState(copy);
-            pushToasts(['World Cup Group Stage complete — Round of 32 bracket is set!']);
+            pushToasts([`World Cup Group Stage complete — ${roundLabel} bracket is set!`]);
             void persistIfAutosave(copy);
           }}
           onAdvanceKnockout={() => {
             const copy: GameState = structuredClone(gameState);
+            const gate = canSimulateWorldCupStage(copy.worldCup, copy.currentDate);
+            if (!gate.allowed) {
+              pushToasts([`Cannot simulate yet — next World Cup knockout round unlocks on ${gate.unlockDate}.`]);
+              return;
+            }
             copy.worldCup = advanceWorldCupKnockoutRound(
               copy.worldCup,
               Date.now(),
@@ -716,6 +923,23 @@ export function App() {
                 ? `${copy.worldCup.championName} crowned FIFA World Cup ${copy.worldCup.year} Champions!`
                 : 'Knockout round simulated!',
             ]);
+            void persistIfAutosave(copy);
+          }}
+          onAdvanceNextEdition={() => {
+            const copy: GameState = structuredClone(gameState);
+            if (copy.worldCup.championName) {
+              copy.worldCupHistory.unshift({
+                year: copy.worldCup.year,
+                champion: copy.worldCup.championName,
+                runnerUp: getWorldCupRunnerUpName(copy.worldCup),
+                goldenBoot: copy.worldCup.awards?.goldenBoot || 'TBD',
+                goldenBall: copy.worldCup.awards?.goldenBall || 'TBD',
+              });
+            }
+            const nextYear = copy.worldCup.year + 4;
+            copy.worldCup = createInitialWorldCup(copy.countries, nextYear, copy.settings.worldCupFormat);
+            setGameState(copy);
+            pushToasts([`FIFA World Cup ${nextYear} (${copy.worldCup.hostCountry}) draw is live!`]);
             void persistIfAutosave(copy);
           }}
           onPlayWorldCupMatch={(fix) => {
