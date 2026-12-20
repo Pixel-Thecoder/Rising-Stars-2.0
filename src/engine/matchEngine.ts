@@ -280,6 +280,161 @@ function inferOutcomeType(choice: KeyMomentChoice): NonNullable<KeyMomentChoice[
   return 'through_ball';
 }
 
+function isBackLinePosition(pos: Position): boolean {
+  return pos === 'CB' || pos === 'LB' || pos === 'RB' || pos === 'LWB' || pos === 'RWB';
+}
+
+function isFullBackPosition(pos: Position): boolean {
+  return pos === 'LB' || pos === 'RB' || pos === 'LWB' || pos === 'RWB';
+}
+
+function buildCreativeGoalCommentary(
+  finisher: LineupPlayer,
+  creator: LineupPlayer,
+  keeper: LineupPlayer,
+  rng: () => number
+): { text: string; isSolo: boolean } {
+  const pos = finisher.position;
+  const r = rng();
+
+  if (pos === 'CB') {
+    if (r < 0.36) {
+      return {
+        isSolo: false,
+        text: `GOAL! Towering header! Center-back ${finisher.name} rises above everyone off ${creator.name}'s corner and powers it past ${keeper.name}!`,
+      };
+    }
+    if (r < 0.56) {
+      return {
+        isSolo: false,
+        text: `GOAL! Diving header from ${finisher.name}! Meeting ${creator.name}'s whipped free kick at full stretch, the defender stuns ${keeper.name}!`,
+      };
+    }
+    if (r < 0.78) {
+      return {
+        isSolo: true,
+        text: `WHAT A SOLO GOAL! Center-back ${finisher.name} strides out of defense, dribbles past two tacklers, and drills a low finish past ${keeper.name}!`,
+      };
+    }
+    return {
+      isSolo: true,
+      text: `UNBELIEVABLE! ${finisher.name} charges forward from deep and unleashes a thunderbolt from 25 yards beyond a helpless ${keeper.name}!`,
+    };
+  }
+
+  if (isFullBackPosition(pos)) {
+    if (r < 0.30) {
+      return {
+        isSolo: false,
+        text: `GOAL! Back-post header! Full-back ${finisher.name} ghosts into the box to nod ${creator.name}'s cross down past ${keeper.name}!`,
+      };
+    }
+    if (r < 0.56) {
+      return {
+        isSolo: true,
+        text: `WHAT A RUN! ${finisher.name} burns down the flank, cuts inside past his marker on the dribble, and curls a stunner past ${keeper.name}!`,
+      };
+    }
+    if (r < 0.78) {
+      return {
+        isSolo: false,
+        text: `GOAL! Overlapping run by ${finisher.name}! Latching onto ${creator.name}'s slide-rule pass, the full-back smashes it off the underside of the bar!`,
+      };
+    }
+    return {
+      isSolo: true,
+      text: `GOAL! ${finisher.name} dances forward off the touchline, beats two defenders, and arrows a ferocious drive into the far corner!`,
+    };
+  }
+
+  if (r < 0.14) {
+    return {
+      isSolo: false,
+      text: `GOAL! Delicate chip! ${creator.name} slips ${finisher.name} through and he scoops a gorgeous dink over the rushing ${keeper.name}!`,
+    };
+  }
+  if (r < 0.27) {
+    return {
+      isSolo: false,
+      text: `GOAL! Sensational volley! ${finisher.name} meets ${creator.name}'s lofted cross mid-air and rockets it past ${keeper.name}!`,
+    };
+  }
+  if (r < 0.39) {
+    return {
+      isSolo: false,
+      text: `GOAL! Towering header! ${finisher.name} drifts between the center-backs and glances ${creator.name}'s pinpoint delivery inside the post!`,
+    };
+  }
+  if (r < 0.52) {
+    return {
+      isSolo: true,
+      text: `SOLO MAGIC! ${finisher.name} weaves through three defenders on a dazzling dribble and slots coolly past ${keeper.name}!`,
+    };
+  }
+  if (r < 0.64) {
+    return {
+      isSolo: false,
+      text: `GOAL! Outside-of-the-boot trivela! ${finisher.name} latches onto ${creator.name}'s layoff and bends it around ${keeper.name}'s dive!`,
+    };
+  }
+  if (r < 0.76) {
+    return {
+      isSolo: true,
+      text: `GOAL! SCREAMER! ${finisher.name} shifts the ball onto his stronger foot 26 yards out and unleashes a curling rocket into the top corner!`,
+    };
+  }
+  if (r < 0.87) {
+    return {
+      isSolo: false,
+      text: `GOAL! Acrobatic finish! ${finisher.name} adjusts to ${creator.name}'s deflected ball and whips a scissor-kick past ${keeper.name}!`,
+    };
+  }
+  return {
+    isSolo: false,
+    text: `GOAL! Slick one-touch move ends with ${creator.name} rolling it across for ${finisher.name}, who sweeps it cleanly past ${keeper.name}!`,
+  };
+}
+
+function buildCreativeSaveCommentary(
+  finisher: LineupPlayer,
+  creator: LineupPlayer,
+  keeper: LineupPlayer,
+  rng: () => number
+): string {
+  const options = isBackLinePosition(finisher.position)
+    ? [
+        `Powerful header by ${finisher.name} off ${creator.name}'s corner is tipped over by ${keeper.name}!`,
+        `Bold forward run! ${finisher.name} dribbles past his man and fires low, forcing a sharp parry from ${keeper.name}!`,
+        `${finisher.name} steps out from defense and lets fly from distance — ${keeper.name} pushes it behind!`,
+      ]
+    : [
+        `${creator.name} tees up ${finisher.name}, whose curling strike is clawed away at full stretch by ${keeper.name}!`,
+        `${finisher.name} tries a cheeky chip over ${keeper.name}, who backpedals furiously to tip it over!`,
+        `Crisp volley from ${finisher.name} after ${creator.name}'s cross draws a brilliant reflex stop from ${keeper.name}!`,
+        `${finisher.name} weaves past a marker and strikes low toward the corner, but ${keeper.name} gets strong fingertips to it!`,
+      ];
+  return pick(options, rng);
+}
+
+function buildCreativeMissCommentary(
+  finisher: LineupPlayer,
+  creator: LineupPlayer,
+  rng: () => number
+): string {
+  const options = isBackLinePosition(finisher.position)
+    ? [
+        `${finisher.name} rises highest to meet ${creator.name}'s cross, but the header whistles inches over the bar!`,
+        `Adventurous surge from ${finisher.name}! He dribbles clear into shooting range before slicing the shot narrowly wide.`,
+        `${finisher.name} tries his luck with a thunderous drive from the back, rattling high past the stanchion.`,
+      ]
+    : [
+        `${finisher.name} attempts an acrobatic volley off ${creator.name}'s delivery and sends it just over!`,
+        `${finisher.name} beats two markers on the dribble but drags the final shot narrowly past the far post.`,
+        `Close! ${finisher.name} tries to curl one inside the top corner off ${creator.name}'s pass and skims the crossbar.`,
+      ];
+  return pick(options, rng);
+}
+
 export function resolveKeyMomentChoice(
   session: LiveMatchSession,
   choice: KeyMomentChoice,
@@ -344,34 +499,67 @@ export function resolveKeyMomentChoice(
   if (outcomeType === 'shoot') {
     session.userPerf.shots += 1;
     teamStats.shots += 1;
+    const isHeader = choice.primaryAttr === 'heading';
+    const isDribbleShoot =
+      choice.id.includes('drib_shoot') ||
+      choice.action.toLowerCase().includes('dribble') ||
+      choice.label.toLowerCase().includes('dribble');
+    const isFreeKick = choice.id === 'dyn_sp_shoot';
+    const isChip = choice.id.includes('chip') || choice.action.toLowerCase().includes('chip');
+    const isVolley = choice.primaryAttr === 'volleys' || choice.action.toLowerCase().includes('volley');
+    const isOutside = choice.id.includes('outside') || choice.action.toLowerCase().includes('outside');
+    const isSoloGoal = isDribbleShoot || isFreeKick;
+
     if (succeeded && roll < successThreshold * (choice.signatureMoveId ? 0.72 : 0.65)) {
       session.userPerf.shotsOnTarget += 1;
       teamStats.shotsOnTarget += 1;
       session.userPerf.goals += 1;
+      if (isDribbleShoot) {
+        session.userPerf.dribblesCompleted = (session.userPerf.dribblesCompleted || 0) + 1;
+      }
       if (uTeam === 'home') session.homeGoals += 1;
       else session.awayGoals += 1;
       session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.05).toFixed(1)));
-      const isHeader = choice.primaryAttr === 'heading';
+
+      const goalText = choice.signatureMoveName
+        ? `GOAL! ${userName} unleashes ${choice.signatureMoveName} past ${oppKeeper.name} off ${teammate.name}'s service!`
+        : isHeader
+          ? isFullBackPosition(user.primaryPosition)
+            ? `GOAL! Back-post header! Full-back ${userName} surges into the area and nods ${teammate.name}'s cross past ${oppKeeper.name}!`
+            : `GOAL! Towering header by ${userName} off ${teammate.name}'s delivery beats ${oppKeeper.name}!`
+          : isDribbleShoot
+            ? isBackLinePosition(user.primaryPosition)
+              ? `WHAT A SOLO GOAL! Defender ${userName} dribbles forward past the press and buries a clinical finish beyond ${oppKeeper.name}!`
+              : `SOLO BEAUTY! ${userName} dribbles past his marker, opens the angle, and curls home past ${oppKeeper.name}!`
+            : isChip
+              ? `GOAL! Audacious chip! ${userName} scoops the ball delicately over the rushing ${oppKeeper.name}!`
+              : isVolley
+                ? `GOAL! Sensational volley! ${userName} meets the ball sweetly mid-air and smashes it past ${oppKeeper.name}!`
+                : isOutside
+                  ? `GOAL! Outside-of-the-boot magic! ${userName} wraps wild trivela curl beyond ${oppKeeper.name}!`
+                  : isFreeKick
+                    ? `GOAL! Whipped straight over the wall! ${userName} bends a magnificent free kick into the top corner!`
+                    : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`;
+
       session.events.push({
         minute: session.minute,
         team: uTeam,
         type: 'goal',
         actorId: user.id,
         actorName: userName,
-        assistId: teammate.id,
-        assistName: teammate.name,
+        assistId: isSoloGoal ? undefined : teammate.id,
+        assistName: isSoloGoal ? undefined : teammate.name,
         isUserInvolved: true,
-        text: choice.signatureMoveName
-          ? `GOAL! ${userName} unleashes ${choice.signatureMoveName} past ${oppKeeper.name} off ${teammate.name}'s service!`
-          : isHeader
-            ? `GOAL! Towering header by ${userName} off ${teammate.name}'s delivery beats ${oppKeeper.name}!`
-            : `GOAL! ${teammate.name} finds ${userName} — clinical strike past ${oppKeeper.name}!`,
+        text: goalText,
       });
     } else if (succeeded) {
       session.userPerf.shotsOnTarget += 1;
       teamStats.shotsOnTarget += 1;
       oppStats.saves += 1;
       teamStats.corners += 1;
+      if (isDribbleShoot) {
+        session.userPerf.dribblesCompleted = (session.userPerf.dribblesCompleted || 0) + 1;
+      }
       session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.25).toFixed(1)));
       session.events.push({
         minute: session.minute,
@@ -380,7 +568,11 @@ export function resolveKeyMomentChoice(
         actorId: user.id,
         actorName: userName,
         isUserInvolved: true,
-        text: `${userName} attempts ${choice.action.toLowerCase()}, forcing a sharp save from ${oppKeeper.name} for a corner!`,
+        text: isDribbleShoot
+          ? `${userName} dribbles brilliantly into space and fires on goal, forcing a flying save from ${oppKeeper.name}!`
+          : isHeader
+            ? `${userName} rises for a firm header, tipped behind superbly by ${oppKeeper.name} for a corner!`
+            : `${userName} attempts ${choice.action.toLowerCase()}, forcing a sharp save from ${oppKeeper.name} for a corner!`,
       });
     } else {
       session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.14).toFixed(1)));
@@ -391,7 +583,9 @@ export function resolveKeyMomentChoice(
         actorId: user.id,
         actorName: userName,
         isUserInvolved: true,
-        text: `${userName} tries ${choice.action.toLowerCase()} under tight pressure and drags the effort wide.`,
+        text: isHeader
+          ? `${userName} powers a header toward the far post, just whistling over the crossbar.`
+          : `${userName} tries ${choice.action.toLowerCase()} under tight pressure and drags the effort wide.`,
       });
     }
   } else if (outcomeType === 'through_ball' || outcomeType === 'cross') {
@@ -453,18 +647,70 @@ export function resolveKeyMomentChoice(
       session.userPerf.keyPasses += 1;
       session.userPerf.passesAttempted += 1;
       session.userPerf.passesCompleted += 1;
-      session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.38).toFixed(1)));
-      session.events.push({
-        minute: session.minute,
-        team: uTeam,
-        type: 'chance',
-        actorId: user.id,
-        actorName: userName,
-        isUserInvolved: true,
-        text: choice.signatureMoveName
-          ? `${userName} executes ${choice.signatureMoveName} brilliantly to beat the press and open the final third!`
-          : `${userName} glides past the marker with clean control and advances the attack into danger!`,
-      });
+
+      // Forward-driving dribbles can naturally open a real shot or sensational solo goal!
+      const isForwardSurge =
+        choice.id === 'dyn_mid_def_surge' ||
+        choice.id === 'dyn_att_carry' ||
+        choice.id === 'dyn_box_angle' ||
+        choice.id === 'dyn_mid_drive' ||
+        choice.category === 'Attacking';
+      const followUpShotRoll = rng();
+      if (isForwardSurge && followUpShotRoll < (choice.id === 'dyn_mid_def_surge' ? 0.52 : 0.42)) {
+        session.userPerf.shots += 1;
+        teamStats.shots += 1;
+        const finishingBoost = (allAttrs['finishing'] ?? user.ovr) * 0.004 + (allAttrs['shotPower'] ?? user.ovr) * 0.003;
+        const soloGoalProb = Math.min(0.62, 0.34 + finishingBoost * 0.32 + (choice.signatureMoveId ? 0.08 : 0));
+        if (rng() < soloGoalProb) {
+          session.userPerf.shotsOnTarget += 1;
+          teamStats.shotsOnTarget += 1;
+          session.userPerf.goals += 1;
+          if (uTeam === 'home') session.homeGoals += 1;
+          else session.awayGoals += 1;
+          session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.05).toFixed(1)));
+          session.events.push({
+            minute: session.minute,
+            team: uTeam,
+            type: 'goal',
+            actorId: user.id,
+            actorName: userName,
+            isUserInvolved: true,
+            text: isBackLinePosition(user.primaryPosition)
+              ? `GOAL! UNBELIEVABLE SOLO RUN! ${userName} drives forward out of defense, skips past the challenge, and drills a sensational shot past ${oppKeeper.name}!`
+              : choice.signatureMoveName
+                ? `GOAL! ${userName} uses ${choice.signatureMoveName} to leave the defender stranded and curls it past ${oppKeeper.name}!`
+                : `GOAL! ${userName} bursts past his marker on the dribble and slams a decisive finish beyond ${oppKeeper.name}!`,
+          });
+        } else {
+          session.userPerf.shotsOnTarget += 1;
+          teamStats.shotsOnTarget += 1;
+          oppStats.saves += 1;
+          teamStats.corners += 1;
+          session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.45).toFixed(1)));
+          session.events.push({
+            minute: session.minute,
+            team: uTeam,
+            type: 'save',
+            actorId: user.id,
+            actorName: userName,
+            isUserInvolved: true,
+            text: `${userName} dribbles boldly forward and unleashes a fierce shot — ${oppKeeper.name} dives to tip it around the post!`,
+          });
+        }
+      } else {
+        session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.38).toFixed(1)));
+        session.events.push({
+          minute: session.minute,
+          team: uTeam,
+          type: 'chance',
+          actorId: user.id,
+          actorName: userName,
+          isUserInvolved: true,
+          text: choice.signatureMoveName
+            ? `${userName} executes ${choice.signatureMoveName} brilliantly to beat the press and open the final third!`
+            : `${userName} glides past the marker with clean control and advances the attack into danger!`,
+        });
+      }
     } else {
       session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.16).toFixed(1)));
       session.events.push({
@@ -792,7 +1038,7 @@ export function advanceMatchTick(
   if (eventRoll < 0.48) {
     const creator = pickLineupActor(attLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB', 'CB'], rng);
     const finisherPool: Position[] =
-      rng() < 0.2
+      rng() < 0.24
         ? ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM']
         : ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM'];
     const finisher = pickLineupActor(attLineup.filter((p) => p.id !== creator.id), finisherPool, rng);
@@ -809,12 +1055,17 @@ export function advanceMatchTick(
       if (attackingSide === 'home') session.homeGoals += 1;
       else session.awayGoals += 1;
 
+      const { text: goalText, isSolo } = buildCreativeGoalCommentary(finisher, creator, keeper, rng);
+
       if (finisher.isUser) {
         session.userPerf.shots += 1;
         session.userPerf.shotsOnTarget += 1;
         session.userPerf.goals += 1;
+        if (isSolo) {
+          session.userPerf.dribblesCompleted = (session.userPerf.dribblesCompleted || 0) + 1;
+        }
         session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 1.0).toFixed(1)));
-      } else if (creator.isUser) {
+      } else if (creator.isUser && !isSolo) {
         session.userPerf.keyPasses += 1;
         session.userPerf.assists += 1;
         session.userPerf.rating = Math.min(10, Number((session.userPerf.rating + 0.8).toFixed(1)));
@@ -828,10 +1079,10 @@ export function advanceMatchTick(
         type: 'goal',
         actorId: finisher.id,
         actorName: finisher.name,
-        assistId: creator.id,
-        assistName: creator.name,
-        isUserInvolved: finisher.isUser || creator.isUser || keeper.isUser,
-        text: `GOAL! Crisp build-up ends with ${creator.name} sliding a pass to ${finisher.name}, who drills it past ${keeper.name}!`,
+        assistId: isSolo ? undefined : creator.id,
+        assistName: isSolo ? undefined : creator.name,
+        isUserInvolved: finisher.isUser || (creator.isUser && !isSolo) || keeper.isUser,
+        text: goalText,
       });
     } else if (onTargetRoll < onTargetChance) {
       attStats.shotsOnTarget += 1;
@@ -853,7 +1104,7 @@ export function advanceMatchTick(
         actorId: finisher.id,
         actorName: finisher.name,
         isUserInvolved: finisher.isUser || keeper.isUser,
-        text: `${creator.name} tees up ${finisher.name}, whose firm strike is beaten away by ${keeper.name}!`,
+        text: buildCreativeSaveCommentary(finisher, creator, keeper, rng),
       });
     } else {
       if (finisher.isUser) {
@@ -866,7 +1117,7 @@ export function advanceMatchTick(
         actorId: finisher.id,
         actorName: finisher.name,
         isUserInvolved: finisher.isUser,
-        text: `${finisher.name} finds space after ${creator.name}'s cutback but flashes the effort over the crossbar.`,
+        text: buildCreativeMissCommentary(finisher, creator, rng),
       });
     }
   } else if (eventRoll < 0.68) {

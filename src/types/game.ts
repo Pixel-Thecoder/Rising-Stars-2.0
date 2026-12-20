@@ -1013,6 +1013,17 @@ export type ActivePage =
   | 'career-history'
   | 'settings';
 
+export interface TrophyRecord {
+  id: string;
+  name: string;
+  competitionType: 'League' | 'Youth League' | 'Domestic Cup' | 'Continental' | 'International' | 'World Cup' | 'Award';
+  season: number;
+  seasonLabel: string;
+  date: string;
+  clubOrNation: string;
+  wonByUser: boolean;
+}
+
 export interface GameState {
   version: string;
   saveId: string;
@@ -1046,6 +1057,7 @@ export interface GameState {
   timeline: CareerTimelineEntry[];
   seasonHistory: CareerSeasonSnapshot[];
   awardsHistory: AwardRecord[];
+  trophies?: TrophyRecord[];
   achievementsUnlocked: string[];
   worldCup: WorldCupTournament;
   worldCupHistory: { year: number; champion: string; runnerUp: string; goldenBoot: string; goldenBall: string }[];

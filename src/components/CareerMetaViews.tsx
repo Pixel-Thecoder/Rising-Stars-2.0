@@ -8,7 +8,7 @@ import {
   NewsItem,
   SaveSlotMetadata,
 } from '../types/game';
-import { Download, Upload, Save, Trash2, CheckCircle2 } from 'lucide-react';
+import { Download, Upload, Save, Trash2, CheckCircle2, Trophy } from 'lucide-react';
 import { getContextualManagerTopics } from '../engine/decisionEngine';
 import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 
@@ -232,52 +232,94 @@ export const NewsView: React.FC<{ state: GameState }> = ({ state }) => {
   );
 };
 
-export const CareerHistoryView: React.FC<{ state: GameState }> = ({ state }) => (
-  <div className="space-y-6">
-    {state.seasonHistory.length > 0 && (
-      <div className="bg-[#101829] border border-white/8 rounded-xl p-5 overflow-x-auto">
-        <h3 className="text-sm font-semibold text-white mb-3">Season-by-Season Record</h3>
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="text-slate-400 border-b border-white/8">
-              <th className="text-left py-2">Season</th>
-              <th className="text-left py-2">Club</th>
-              <th className="text-left py-2">Tier</th>
-              <th className="text-right py-2">Apps</th>
-              <th className="text-right py-2">Goals</th>
-              <th className="text-right py-2">Assists</th>
-              <th className="text-right py-2">Avg Rating</th>
-            </tr>
-          </thead>
-          <tbody>
-            {state.seasonHistory.map((sh) => (
-              <tr key={sh.season} className="border-b border-white/5 last:border-0 text-slate-200">
-                <td className="py-2 font-mono tabular-nums">{sh.season}/{sh.season + 1}</td>
-                <td className="py-2 font-medium">{sh.clubName}</td>
-                <td className="py-2 text-slate-400">{sh.squadTier}</td>
-                <td className="py-2 text-right font-mono tabular-nums">{sh.appearances}</td>
-                <td className="py-2 text-right font-mono tabular-nums text-emerald-400">{sh.goals}</td>
-                <td className="py-2 text-right font-mono tabular-nums">{sh.assists}</td>
-                <td className="py-2 text-right font-mono tabular-nums">{sh.avgRating || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )}
-
-    <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
-      <h3 className="text-sm font-semibold text-white">Career Timeline</h3>
-      {state.timeline.map((entry) => (
-        <div key={entry.id} className="p-3.5 rounded-lg bg-[#080E1A] border border-white/6">
-          <p className="text-xs text-emerald-400 tabular-nums">{entry.date} · {entry.type}</p>
-          <p className="text-sm font-semibold text-white mt-0.5">{entry.title}</p>
-          <p className="text-xs text-slate-400 mt-0.5">{entry.description}</p>
+export const CareerHistoryView: React.FC<{ state: GameState }> = ({ state }) => {
+  const trophies = state.trophies || [];
+  return (
+    <div className="space-y-6">
+      <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">Trophy Cabinet ({trophies.length})</h3>
+          </div>
+          <span className="text-xs text-slate-400">League titles, cups, continental &amp; international honors</span>
         </div>
-      ))}
+        {trophies.length === 0 ? (
+          <p className="text-xs text-slate-400">
+            No trophies lifted yet. Finish top of your league, win a domestic or continental cup, or claim an international title to fill your cabinet.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {trophies.map((tr) => (
+              <div
+                key={tr.id}
+                className="p-3.5 rounded-xl bg-[#080E1A] border border-amber-400/25 flex items-start gap-3"
+              >
+                <div className="w-9 h-9 rounded-lg bg-amber-400/10 border border-amber-400/30 flex items-center justify-center shrink-0">
+                  <Trophy className="w-4 h-4 text-amber-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">{tr.name}</p>
+                  <p className="text-xs text-amber-300 mt-0.5 tabular-nums">
+                    {tr.seasonLabel} · {tr.competitionType}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5 truncate">{tr.clubOrNation}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {state.seasonHistory.length > 0 && (
+        <div className="bg-[#101829] border border-white/8 rounded-xl p-5 overflow-x-auto">
+          <h3 className="text-sm font-semibold text-white mb-3">Season-by-Season Record</h3>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-slate-400 border-b border-white/8">
+                <th className="text-left py-2">Season</th>
+                <th className="text-left py-2">Club</th>
+                <th className="text-left py-2">Tier</th>
+                <th className="text-right py-2">Apps</th>
+                <th className="text-right py-2">Goals</th>
+                <th className="text-right py-2">Assists</th>
+                <th className="text-right py-2">Avg Rating</th>
+                <th className="text-left py-2 pl-4">Trophies</th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.seasonHistory.map((sh) => (
+                <tr key={sh.season} className="border-b border-white/5 last:border-0 text-slate-200">
+                  <td className="py-2 font-mono tabular-nums">{sh.season}/{sh.season + 1}</td>
+                  <td className="py-2 font-medium">{sh.clubName}</td>
+                  <td className="py-2 text-slate-400">{sh.squadTier}</td>
+                  <td className="py-2 text-right font-mono tabular-nums">{sh.appearances}</td>
+                  <td className="py-2 text-right font-mono tabular-nums text-emerald-400">{sh.goals}</td>
+                  <td className="py-2 text-right font-mono tabular-nums">{sh.assists}</td>
+                  <td className="py-2 text-right font-mono tabular-nums">{sh.avgRating || '—'}</td>
+                  <td className="py-2 pl-4 text-amber-300">
+                    {sh.trophies.length > 0 ? sh.trophies.join(', ') : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-3">
+        <h3 className="text-sm font-semibold text-white">Career Timeline</h3>
+        {state.timeline.map((entry) => (
+          <div key={entry.id} className="p-3.5 rounded-lg bg-[#080E1A] border border-white/6">
+            <p className="text-xs text-emerald-400 tabular-nums">{entry.date} · {entry.type}</p>
+            <p className="text-sm font-semibold text-white mt-0.5">{entry.title}</p>
+            <p className="text-xs text-slate-400 mt-0.5">{entry.description}</p>
+          </div>
+        ))}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const SettingsView: React.FC<{
   state: GameState;

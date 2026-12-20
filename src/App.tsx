@@ -19,6 +19,7 @@ import {
 import {
   acceptTransferOffer,
   advanceCalendarDays,
+  awardTrophyToUser,
   buildUserUpcomingFixtures,
   createNewCareer,
   createRandomQuickStartConfig,
@@ -301,6 +302,7 @@ export function App() {
   const handleCompleteMatch = async (summary: MatchSummary) => {
     if (!gameState) return;
     const copy: GameState = structuredClone(gameState);
+    const extraMsgs: string[] = [];
 
     // Sync played World Cup fixture directly if applicable
     if (summary.competitionType === 'World Cup') {
@@ -371,6 +373,19 @@ export function App() {
           // Check if the rest of the round is complete; advance draw if so
           if (round.ties.every((t) => t.played)) {
             advanceCupRound(comp, clubsById, copy.aiPlayers, copy.player.clubId, copy.currentDate, Date.now(), false);
+            if (comp.winnerClubId === copy.player.clubId) {
+              const userClub = clubsById.get(copy.player.clubId);
+              const tMsg = awardTrophyToUser(copy, {
+                name: comp.name,
+                competitionType: comp.type === 'Continental' ? 'Continental' : 'Domestic Cup',
+                season: copy.season,
+                seasonLabel: `${copy.season}/${copy.season + 1}`,
+                date: copy.currentDate,
+                clubOrNation: userClub?.name || 'Your Club',
+                wonByUser: true,
+              });
+              if (tMsg) extraMsgs.push(tMsg);
+            }
           }
           break;
         }
@@ -437,9 +452,10 @@ export function App() {
     }
 
     setActivePage(pendingInt ? 'media' : 'home');
+    const allMsgs = [...extraMsgs, ...milestoneMsgs];
     pushToasts(
-      milestoneMsgs.length > 0
-        ? milestoneMsgs
+      allMsgs.length > 0
+        ? allMsgs
         : [`Full Time: ${summary.homeName} ${summary.homeGoals} - ${summary.awayGoals} ${summary.awayName}`]
     );
     await persistIfAutosave(next);
@@ -794,6 +810,18 @@ export function App() {
               true
             );
             const userClub = clubsById.get(copy.player.clubId);
+            let trophyMsg: string | null = null;
+            if (comp.winnerClubId === copy.player.clubId) {
+              trophyMsg = awardTrophyToUser(copy, {
+                name: comp.name,
+                competitionType: comp.type === 'Continental' ? 'Continental' : 'Domestic Cup',
+                season: copy.season,
+                seasonLabel: `${copy.season}/${copy.season + 1}`,
+                date: copy.currentDate,
+                clubOrNation: userClub?.name || 'Your Club',
+                wonByUser: true,
+              });
+            }
             if (userClub) {
               copy.upcomingFixtures = buildUserUpcomingFixtures(
                 copy.leagues,
@@ -805,7 +833,7 @@ export function App() {
               );
             }
             setGameState(copy);
-            pushToasts([champMsg || `${comp.name}: ${roundName} simulated!`]);
+            pushToasts([trophyMsg || champMsg || `${comp.name}: ${roundName} simulated!`]);
             void persistIfAutosave(copy);
           }}
           onNavigate={setActivePage}
@@ -857,11 +885,24 @@ export function App() {
               `${copy.player.firstName} ${copy.player.surname}`
             );
             copy.internationalTournaments[idx] = updated;
+            let trophyMsg: string | null = null;
+            if (updated.championId && userCountry && updated.championId === userCountry.id) {
+              trophyMsg = awardTrophyToUser(copy, {
+                name: `${updated.name}`,
+                competitionType: 'International',
+                season: updated.year,
+                seasonLabel: updated.editionLabel,
+                date: copy.currentDate,
+                clubOrNation: userCountry.name,
+                wonByUser: true,
+              });
+            }
             setGameState(copy);
             pushToasts([
-              updated.championName
-                ? `${updated.championName} crowned ${updated.name} ${updated.editionLabel} Champions!`
-                : `${updated.name}: Knockout round simulated!`,
+              trophyMsg ||
+                (updated.championName
+                  ? `${updated.championName} crowned ${updated.name} ${updated.editionLabel} Champions!`
+                  : `${updated.name}: Knockout round simulated!`),
             ]);
             void persistIfAutosave(copy);
           }}
@@ -917,11 +958,24 @@ export function App() {
               userCountry?.id,
               `${copy.player.firstName} ${copy.player.surname}`
             );
+            let trophyMsg: string | null = null;
+            if (copy.worldCup.championId && userCountry && copy.worldCup.championId === userCountry.id) {
+              trophyMsg = awardTrophyToUser(copy, {
+                name: `FIFA World Cup ${copy.worldCup.year}`,
+                competitionType: 'World Cup',
+                season: copy.worldCup.year,
+                seasonLabel: String(copy.worldCup.year),
+                date: copy.currentDate,
+                clubOrNation: userCountry.name,
+                wonByUser: true,
+              });
+            }
             setGameState(copy);
             pushToasts([
-              copy.worldCup.championName
-                ? `${copy.worldCup.championName} crowned FIFA World Cup ${copy.worldCup.year} Champions!`
-                : 'Knockout round simulated!',
+              trophyMsg ||
+                (copy.worldCup.championName
+                  ? `${copy.worldCup.championName} crowned FIFA World Cup ${copy.worldCup.year} Champions!`
+                  : 'Knockout round simulated!'),
             ]);
             void persistIfAutosave(copy);
           }}

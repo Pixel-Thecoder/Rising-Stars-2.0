@@ -111,7 +111,9 @@ export function generateDynamicMatchKeyMoment(
 ): ActiveKeyMoment {
   const pos: Position = user.primaryPosition;
   const isGK = pos === 'GK';
-  const isDefender = ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM'].includes(pos);
+  const isBackLine = ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos);
+  const isFullBack = ['LB', 'RB', 'LWB', 'RWB'].includes(pos);
+  const isDefender = isBackLine || pos === 'CDM';
   const isAttacker = ['ST', 'CF', 'LW', 'RW', 'CAM'].includes(pos);
   const lead = ctx.userGoalsFor - ctx.userGoalsAgainst;
   const userName = `${user.firstName} ${user.surname}`;
@@ -122,27 +124,35 @@ export function generateDynamicMatchKeyMoment(
     situationType = 'goalkeeper_threat';
   } else if (ctx.minute >= 76 && lead >= 1 && lead <= 2) {
     situationType = rng() < 0.72 ? 'protect_late_lead' : 'defend_counter';
+  } else if (isFullBack) {
+    const r = rng();
+    if (r < 0.28) situationType = 'defend_counter';
+    else if (r < 0.42) situationType = 'surrounded_pressure';
+    else if (r < 0.56) situationType = 'midfield_progression';
+    else if (r < 0.72) situationType = 'set_piece';
+    else if (r < 0.88) situationType = 'attack_space';
+    else situationType = 'inside_box';
   } else if (isDefender) {
     const r = rng();
-    if (r < 0.36) situationType = 'defend_counter';
-    else if (r < 0.54) situationType = 'surrounded_pressure';
-    else if (r < 0.68) situationType = 'midfield_progression';
-    else if (r < 0.84) situationType = 'set_piece';
-    else if (r < 0.94) situationType = 'attack_space';
+    if (r < 0.30) situationType = 'defend_counter';
+    else if (r < 0.45) situationType = 'surrounded_pressure';
+    else if (r < 0.59) situationType = 'midfield_progression';
+    else if (r < 0.79) situationType = 'set_piece';
+    else if (r < 0.91) situationType = 'attack_space';
     else situationType = 'inside_box';
   } else if (isAttacker) {
     const r = rng();
-    if (r < 0.34) situationType = 'inside_box';
-    else if (r < 0.64) situationType = 'attack_space';
+    if (r < 0.36) situationType = 'inside_box';
+    else if (r < 0.66) situationType = 'attack_space';
     else if (r < 0.84) situationType = 'surrounded_pressure';
     else situationType = 'set_piece';
   } else {
     // CM, LM, RM
     const r = rng();
     if (r < 0.30) situationType = 'attack_space';
-    else if (r < 0.56) situationType = 'surrounded_pressure';
-    else if (r < 0.78) situationType = 'midfield_progression';
-    else if (r < 0.90) situationType = 'defend_counter';
+    else if (r < 0.52) situationType = 'surrounded_pressure';
+    else if (r < 0.74) situationType = 'midfield_progression';
+    else if (r < 0.86) situationType = 'defend_counter';
     else situationType = 'inside_box';
   }
 
@@ -216,72 +226,263 @@ export function generateDynamicMatchKeyMoment(
     pitchZone = 'Opposition Penalty Box';
     pressureLevel = 'High';
     availableSpace = 'Tight';
-    title = 'Penalty Area Opportunity';
-    situation = `${ctx.teammateName} zips a low pass to your feet 12 yards from goal. Two center-backs are closing in while ${ctx.secondaryTeammateName} makes a back-post run.`;
+    const boxRoll = rng();
+    if (isDefender) {
+      title = isFullBack ? 'Overlapping Surge Into the Box' : 'Box Arrival Chance';
+      situation = isFullBack
+        ? `You bombed forward down the flank and burst into the area! ${ctx.teammateName} floats a cross toward the back post with the defender flat-footed.`
+        : `You stayed up after a set-piece sequence and now find yourself unmarked near the penalty spot as ${ctx.teammateName} whips a ball into the mixer!`;
+      candidatePool = [
+        {
+          id: 'dyn_box_def_header',
+          label: isFullBack ? 'Leap at the back post for a glancing header' : 'Attack the delivery with a towering header',
+          category: 'Attacking',
+          action: isFullBack ? 'Back-post header' : 'Power header',
+          description: 'Rise early over your marker and steer the header back across goal.',
+          primaryAttr: 'heading',
+          difficultyMod: 3,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Ambitious',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_drib_shoot',
+          label: 'Trap it, dribble past the marker & fire on goal',
+          category: 'Attacking',
+          action: 'Solo dribble & shoot',
+          description: 'Drop a shoulder to wrong-foot the defender and bury a sharp finish.',
+          primaryAttr: 'dribbling',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_def_volley',
+          label: 'Meet it on the half-volley toward the far corner',
+          category: 'Attacking',
+          action: 'Acrobatic volley finish',
+          description: 'Catch the bouncing ball sweetly before the keeper sets his feet.',
+          primaryAttr: 'volleys',
+          difficultyMod: 0,
+          riskLevel: 'High',
+          toneOrStyle: 'Aggressive',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_square',
+          label: `Nod/square it across goal for ${ctx.secondaryTeammateName}`,
+          category: 'Attacking',
+          action: 'Unselfish layoff',
+          description: 'Draw the keeper and tee up a simple tap-in.',
+          primaryAttr: 'shortPassing',
+          difficultyMod: 5,
+          riskLevel: 'Low',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'through_ball',
+        },
+      ];
+    } else if (boxRoll < 0.34) {
+      title = 'Aerial Cross in the Box';
+      situation = `${ctx.teammateName} digs out an inviting whipped cross toward the six-yard box while you peel off your marker's shoulder.`;
+      candidatePool = [
+        {
+          id: 'dyn_box_header',
+          label: 'Throw yourself into a diving header',
+          category: 'Attacking',
+          action: 'Diving header',
+          description: 'Connect powerfully low past the goalkeeper’s fingertips.',
+          primaryAttr: 'heading',
+          difficultyMod: 2,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Aggressive',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_volley',
+          label: 'Attempt an acrobatic scissor volley',
+          category: 'Attacking',
+          action: 'Acrobatic volley',
+          description: 'Spin mid-air and lash the cross cleanly toward the top corner.',
+          primaryAttr: 'volleys',
+          difficultyMod: -1,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_drib_shoot',
+          label: 'Chest it down, dribble around the defender & shoot',
+          category: 'Attacking',
+          action: 'Solo dribble & shoot',
+          description: 'Take a composed touch past the rushing challenge and slot home.',
+          primaryAttr: 'dribbling',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_shield',
+          label: `Head it back across for ${ctx.secondaryTeammateName}`,
+          category: 'Attacking',
+          action: 'Header knock-down',
+          description: 'Keep the attack alive with a cushioned aerial pass.',
+          primaryAttr: 'heading',
+          difficultyMod: 4,
+          riskLevel: 'Low',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'through_ball',
+        },
+      ];
+    } else if (boxRoll < 0.66) {
+      title = 'One-on-One With the Keeper';
+      situation = `A sharp through ball splits the center-backs and puts you clear against the rushing goalkeeper with a defender sprinting on your heels!`;
+      candidatePool = [
+        {
+          id: 'dyn_box_chip',
+          label: 'Lift a cheeky chip over the rushing keeper',
+          category: 'Attacking',
+          action: 'Chip finish',
+          description: 'Scoop the ball gently over his outstretched arms into the open net.',
+          primaryAttr: 'composure',
+          difficultyMod: 0,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_drib_shoot',
+          label: 'Round the keeper on the dribble & roll it home',
+          category: 'Attacking',
+          action: 'Round-the-keeper dribble & finish',
+          description: 'Shimmy past the diving keeper and finish calmly from an angle.',
+          primaryAttr: 'dribbling',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Ambitious',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_outside',
+          label: 'Bend an outside-of-the-boot finish across goal',
+          category: 'Attacking',
+          action: 'Outside-foot finish',
+          description: 'Wrap sharp trivela spin around the keeper’s near shoulder.',
+          primaryAttr: 'curve',
+          difficultyMod: 0,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_square',
+          label: `Square across goal for ${ctx.secondaryTeammateName}`,
+          category: 'Attacking',
+          action: 'Unselfish square pass',
+          description: 'Draw the keeper and roll a simple tap-in across the six-yard line.',
+          primaryAttr: 'shortPassing',
+          difficultyMod: 5,
+          riskLevel: 'Low',
+          toneOrStyle: 'Team-first',
+          outcomeType: 'through_ball',
+        },
+      ];
+    } else {
+      title = 'Penalty Area Opportunity';
+      situation = `${ctx.teammateName} zips a low pass to your feet 12 yards from goal. Two center-backs are closing in while ${ctx.secondaryTeammateName} makes a back-post run.`;
+      candidatePool = [
+        {
+          id: 'dyn_box_shoot',
+          label: 'Strike early toward the far corner',
+          category: 'Attacking',
+          action: 'Box finish',
+          description: 'Hit it quickly before the center-back closes the shooting lane.',
+          primaryAttr: 'finishing',
+          difficultyMod: -1,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Ambitious',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_drib_shoot',
+          label: 'Chop past a marker & curl into the top corner',
+          category: 'Attacking',
+          action: 'Solo dribble & curl',
+          description: 'Shift the ball past the sliding block and bend a clinical shot.',
+          primaryAttr: 'dribbling',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_box_angle',
+          label: 'Take a sharp touch across to open the angle',
+          category: 'Attacking',
+          action: 'Angle-creating touch',
+          description: 'Shift the ball half a yard past the marker to earn a cleaner strike.',
+          primaryAttr: 'ballControl',
+          difficultyMod: 1,
+          riskLevel: 'Medium',
+          toneOrStyle: 'Creative',
+          outcomeType: 'dribble',
+        },
+        {
+          id: 'dyn_box_shield',
+          label: 'Shield the ball & lay back to the edge of the box',
+          category: 'Attacking',
+          action: 'Holdup layoff',
+          description: 'Use body strength to protect possession when no clear shot exists.',
+          primaryAttr: 'strength',
+          difficultyMod: 5,
+          riskLevel: 'Low',
+          toneOrStyle: 'Safe',
+          outcomeType: 'pass_safe',
+        },
+      ];
+    }
+  } else if (situationType === 'attack_space') {
+    phase = 'Attacking';
+    pitchZone = isFullBack ? 'Wide Flank (Open Channel)' : 'Final Third (Open Pocket)';
+    pressureLevel = 'Moderate';
+    availableSpace = 'Wide Open';
+    title = isFullBack
+      ? 'Open Highway Down the Wing'
+      : isDefender
+        ? 'Stepping Out From Defense'
+        : 'Breaking Ahead Into Space';
+    situation = isFullBack
+      ? `The winger tucks inside and leaves acres of space ahead on your flank. ${ctx.teammateName} attacks the six-yard box while the opposing full-back retreats nervously.`
+      : isDefender
+        ? `You intercept cleanly and the midfield parts right in front of you! ${ctx.teammateName} drags defenders away, opening a rare lane to carry the ball forward.`
+        : `Space opens ahead in transition. ${ctx.teammateName} is sprinting off the shoulder of the full-back while the opposition backline retreats.`;
+    const useShotPower = getAttr(user, 'shotPower') > getAttr(user, 'longShots');
     candidatePool = [
       {
-        id: 'dyn_box_shoot',
-        label: 'Strike early toward the far corner',
+        id: 'dyn_att_drib_shoot',
+        label: isFullBack
+          ? 'Burst inside past your marker & unleash a curled shot'
+          : isDefender
+            ? 'Dribble forward through the gap & fire a low drive'
+            : 'Slalom past the retreating backline & shoot',
         category: 'Attacking',
-        action: 'Box finish',
-        description: 'Hit it quickly before the center-back closes the shooting lane.',
-        primaryAttr: 'finishing',
-        difficultyMod: -1,
-        riskLevel: 'Medium',
-        toneOrStyle: 'Ambitious',
+        action: isDefender ? 'Defender solo dribble & shoot' : 'Solo dribble & shoot',
+        description: 'Commit the defender with pace and control before pulling the trigger yourself.',
+        primaryAttr: 'dribbling',
+        difficultyMod: isDefender ? 2 : 1,
+        riskLevel: 'High',
+        toneOrStyle: 'Creative',
         outcomeType: 'shoot',
       },
       {
-        id: 'dyn_box_angle',
-        label: 'Take a sharp touch across to open the angle',
-        category: 'Attacking',
-        action: 'Angle-creating touch',
-        description: 'Shift the ball half a yard past the marker to earn a cleaner strike.',
-        primaryAttr: 'ballControl',
-        difficultyMod: 1,
-        riskLevel: 'Medium',
-        toneOrStyle: 'Creative',
-        outcomeType: 'dribble',
-      },
-      {
-        id: 'dyn_box_square',
-        label: `Square across goal for ${ctx.secondaryTeammateName}`,
-        category: 'Attacking',
-        action: 'Unselfish square pass',
-        description: 'Draw the keeper and roll a simple tap-in across the six-yard line.',
-        primaryAttr: 'shortPassing',
-        difficultyMod: 4,
-        riskLevel: 'Low',
-        toneOrStyle: 'Team-first',
-        outcomeType: 'through_ball',
-      },
-      {
-        id: 'dyn_box_shield',
-        label: 'Shield the ball & lay back to the edge of the box',
-        category: 'Attacking',
-        action: 'Holdup layoff',
-        description: 'Use body strength to protect possession when no clear shot exists.',
-        primaryAttr: 'strength',
-        difficultyMod: 5,
-        riskLevel: 'Low',
-        toneOrStyle: 'Safe',
-        outcomeType: 'pass_safe',
-      },
-    ];
-  } else if (situationType === 'attack_space') {
-    phase = 'Attacking';
-    pitchZone = 'Final Third (Open Pocket)';
-    pressureLevel = 'Moderate';
-    availableSpace = 'Wide Open';
-    title = 'Breaking Ahead Into Space';
-    situation = `Space opens ahead in transition. ${ctx.teammateName} is sprinting off the shoulder of the full-back while the opposition backline retreats.`;
-    candidatePool = [
-      {
         id: 'dyn_att_carry',
-        label: 'Carry the ball rapidly into open grass',
+        label: isDefender
+          ? 'Carry the ball aggressively into the final third'
+          : 'Carry the ball rapidly into open grass',
         category: 'Attacking',
         action: 'Progressive drive',
-        description: 'Accelerate toward the box to commit the last defender.',
+        description: 'Accelerate toward the box to commit the last defender and open a shooting chance.',
         primaryAttr: 'acceleration',
         difficultyMod: 3,
         riskLevel: 'Low',
@@ -312,23 +513,21 @@ export function generateDynamicMatchKeyMoment(
         toneOrStyle: 'Team-first',
         outcomeType: 'cross',
       },
+      {
+        id: 'dyn_att_longshot',
+        label: isDefender
+          ? 'Drive forward & smash a thunderbolt from 24 yards'
+          : 'Bend a dipping strike from outside the box',
+        category: 'Attacking',
+        action: isDefender ? 'Forward surge rocket' : 'Curled long-range shot',
+        description: 'Test the goalkeeper from range while defenders back off.',
+        primaryAttr: useShotPower ? 'shotPower' : 'longShots',
+        difficultyMod: isAttacker ? 0 : 1,
+        riskLevel: 'High',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'shoot',
+      },
     ];
-    // Always allow the player to pull the trigger from space (even CBs/midfielders pushing forward)
-    const useShotPower = getAttr(user, 'shotPower') > getAttr(user, 'longShots');
-    candidatePool.push({
-      id: 'dyn_att_longshot',
-      label: isDefender
-        ? 'Drive forward & unleash a strike from the edge of the box'
-        : 'Take a clean strike from 24 yards',
-      category: 'Attacking',
-      action: isDefender ? 'Forward surge shot' : 'Long-range shot',
-      description: 'Test the goalkeeper from range while defenders back off.',
-      primaryAttr: useShotPower ? 'shotPower' : 'longShots',
-      difficultyMod: isAttacker ? -1 : 0,
-      riskLevel: 'High',
-      toneOrStyle: 'Ambitious',
-      outcomeType: 'shoot',
-    });
   } else if (situationType === 'surrounded_pressure') {
     phase = 'Midfield';
     pitchZone = 'Crowded Central Pocket';
@@ -490,7 +689,7 @@ export function generateDynamicMatchKeyMoment(
     ];
   } else if (situationType === 'set_piece') {
     phase = 'SetPiece';
-    const isAttackingSetPiece = !isDefender || rng() < 0.62;
+    const isAttackingSetPiece = !isDefender || rng() < 0.72;
     if (!isAttackingSetPiece) {
       pitchZone = 'Own Box (Corner Defense)';
       pressureLevel = 'Moderate';
@@ -536,17 +735,19 @@ export function generateDynamicMatchKeyMoment(
         },
       ];
     } else if (isDefender) {
-      pitchZone = 'Opposition Six-Yard Box (Attacking Corner)';
+      pitchZone = isFullBack ? 'Far Post (Attacking Set Piece)' : 'Opposition Six-Yard Box (Attacking Corner)';
       pressureLevel = 'High';
       availableSpace = 'Tight';
-      title = 'Attacking Corner Opportunity';
-      situation = `You push up from defense for an inswinging corner delivery. ${ctx.teammateName} swings the ball toward your run at the back post!`;
+      title = isFullBack ? 'Full-Back Set-Piece Attack' : 'Attacking Corner Opportunity';
+      situation = isFullBack
+        ? `You drift toward the back post on an attacking set piece. ${ctx.teammateName} clips a tantalizing cross right into your stride!`
+        : `You push up from defense for an inswinging corner delivery. ${ctx.teammateName} swings the ball toward your run at the back post!`;
       candidatePool = [
         {
           id: 'dyn_sp_def_header',
-          label: 'Attack the cross with a powerful header on goal',
+          label: isFullBack ? 'Dart inside & snap a glancing header on goal' : 'Attack the cross with a powerful header on goal',
           category: 'Attacking',
-          action: 'Corner header',
+          action: isFullBack ? 'Back-post header' : 'Corner header',
           description: 'Leap above your marker and direct the header toward the far corner.',
           primaryAttr: 'heading',
           difficultyMod: 4,
@@ -555,12 +756,24 @@ export function generateDynamicMatchKeyMoment(
           outcomeType: 'shoot',
         },
         {
-          id: 'dyn_sp_def_volley',
-          label: 'Strike the loose rebound first-time',
+          id: 'dyn_sp_def_drib_shoot',
+          label: 'Take the knockdown, dribble past one & shoot',
           category: 'Attacking',
-          action: 'First-time box shot',
-          description: 'Fire low through the crowded box before the keeper resets.',
-          primaryAttr: 'shotPower',
+          action: 'Solo dribble & shoot',
+          description: 'Control the loose ball inside the box, skip past a lunge, and lash it home.',
+          primaryAttr: 'dribbling',
+          difficultyMod: 1,
+          riskLevel: 'High',
+          toneOrStyle: 'Creative',
+          outcomeType: 'shoot',
+        },
+        {
+          id: 'dyn_sp_def_volley',
+          label: 'Strike the loose rebound on the volley',
+          category: 'Attacking',
+          action: 'Acrobatic box volley',
+          description: 'Fire cleanly through the crowded box before the keeper resets.',
+          primaryAttr: 'volleys',
           difficultyMod: 1,
           riskLevel: 'High',
           toneOrStyle: 'Aggressive',
@@ -627,12 +840,45 @@ export function generateDynamicMatchKeyMoment(
   } else {
     // midfield_progression
     phase = 'Midfield';
-    pitchZone = 'Midfield Half-Space';
+    pitchZone = isFullBack ? 'Wide Buildup Zone' : isDefender ? 'Deep Buildup Pocket' : 'Midfield Half-Space';
     pressureLevel = 'Moderate';
     availableSpace = 'Balanced';
-    title = 'Shaping the Buildup';
-    situation = `${ctx.teamTacticalStyle} shape opens options in central midfield. ${ctx.teammateName} checks short while ${ctx.secondaryTeammateName} darts wide.`;
+    title = isDefender ? 'Stepping Forward With the Ball' : 'Shaping the Buildup';
+    situation = isDefender
+      ? `The forwards press high and leave a tempting corridor downfield. ${ctx.teammateName} offers short while space beckons for a bold carry from the back.`
+      : `${ctx.teamTacticalStyle} shape opens options in central midfield. ${ctx.teammateName} checks short while ${ctx.secondaryTeammateName} darts wide.`;
     candidatePool = [
+      ...(isDefender
+        ? [
+            {
+              id: 'dyn_mid_def_surge',
+              label: isFullBack
+                ? 'Overlap at pace, cut inside & look to shoot'
+                : 'Charge forward from defense on a solo dribble',
+              category: 'Attacking' as const,
+              action: 'Defender surging carry',
+              description: 'Break the press by driving straight into open space toward goal.',
+              primaryAttr: 'dribbling',
+              difficultyMod: 2,
+              riskLevel: 'High' as const,
+              toneOrStyle: 'Ambitious' as const,
+              outcomeType: 'dribble' as const,
+            },
+          ]
+        : [
+            {
+              id: 'dyn_mid_drive',
+              label: 'Carry the ball forward to draw a marker',
+              category: 'Midfield' as const,
+              action: 'Midfield ball carry',
+              description: 'Commit the opposing pivot before releasing or shooting.',
+              primaryAttr: 'dribbling',
+              difficultyMod: 1,
+              riskLevel: 'Medium' as const,
+              toneOrStyle: 'Ambitious' as const,
+              outcomeType: 'dribble' as const,
+            },
+          ]),
       {
         id: 'dyn_mid_split',
         label: `Break the midfield line with a forward pass to ${ctx.teammateName}`,
@@ -656,18 +902,6 @@ export function generateDynamicMatchKeyMoment(
         riskLevel: 'Medium',
         toneOrStyle: 'Team-first',
         outcomeType: 'cross',
-      },
-      {
-        id: 'dyn_mid_drive',
-        label: 'Carry the ball forward to draw a marker',
-        category: 'Midfield',
-        action: 'Midfield ball carry',
-        description: 'Commit the opposing pivot before releasing.',
-        primaryAttr: 'dribbling',
-        difficultyMod: 1,
-        riskLevel: 'Medium',
-        toneOrStyle: 'Ambitious',
-        outcomeType: 'dribble',
       },
       {
         id: 'dyn_mid_recycle',

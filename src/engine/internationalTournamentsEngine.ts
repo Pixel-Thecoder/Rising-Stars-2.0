@@ -114,7 +114,7 @@ const TEMPLATES: TournamentTemplate[] = [
     confederation: 'AFC',
     baseYear: 2027,
     cycleYears: 4,
-    teamCount: 8,
+    teamCount: 16,
     hosts: {
       2027: 'Saudi Arabia',
       2031: 'Australia / South Korea',
@@ -204,24 +204,14 @@ function buildTournamentFromTemplate(
     .filter((c) => c.confederation === tpl.confederation)
     .sort((a, b) => a.fifaRanking - b.fifaRanking);
 
-  const selected: Country[] = [...confPool.slice(0, tpl.teamCount)];
-
-  // Invite top neighboring nations as guest teams if a confederation has fewer than teamCount members in DB
-  if (selected.length < tpl.teamCount) {
-    const chosenIds = new Set(selected.map((c) => c.id));
-    const guests = [...countries]
-      .filter((c) => !chosenIds.has(c.id))
-      .sort((a, b) => a.fifaRanking - b.fifaRanking);
-    for (const g of guests) {
-      if (selected.length >= tpl.teamCount) break;
-      selected.push(g);
-    }
-  }
+  // Strictly only include member nations of this confederation (never invite foreign guest teams)
+  const targetSize = Math.min(tpl.teamCount, Math.floor(confPool.length / 4) * 4);
+  const selected: Country[] = confPool.slice(0, Math.max(4, targetSize));
 
   // Slight deterministic shuffle within tiers for fresh draws across editions
-  const groupLetters = buildGroupLetters(tpl.teamCount);
+  const groupLetters = buildGroupLetters(selected.length);
   const numGroups = groupLetters.length;
-  const teams: WorldCupTeamEntry[] = selected.slice(0, tpl.teamCount).map((c, idx) => {
+  const teams: WorldCupTeamEntry[] = selected.map((c, idx) => {
     const pot = Math.min(4, Math.floor(idx / numGroups) + 1) as 1 | 2 | 3 | 4;
     const gIdx = (idx + (pot % 2 === 0 ? Math.floor(rng() * numGroups) : 0)) % numGroups;
     return {

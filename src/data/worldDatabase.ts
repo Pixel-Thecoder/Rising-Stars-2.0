@@ -678,7 +678,7 @@ export function buildWorldCompetitions(
         } else if (cupSeed.id === 'cont_acle' || cupSeed.id === 'cont_lib' || cupSeed.id === 'cont_cafcl') {
           eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(0, 16);
         } else if (cupSeed.id === 'cont_acl2' || cupSeed.id === 'cont_sud' || cupSeed.id === 'cont_cafcc') {
-          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(12, 28);
+          eligible = [...eligible].sort((a, b) => b.reputation - a.reputation).slice(16, 32);
         }
       }
     }

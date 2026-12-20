@@ -10,6 +10,8 @@ import {
   buildUserUpcomingFixtures,
   processMatchCompletion,
   findYouthLeagueAndClub,
+  awardTrophyToUser,
+  checkAndAwardCompletedLeagueTrophies,
 } from './careerEngine';
 import { advanceCupRound, canSimulateCupRound, computeLeagueLeaders } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
@@ -1306,4 +1308,366 @@ test('Tournament rounds cannot be simulated before their scheduled date is reach
   assert.equal(nlKoEarly.allowed, false);
   assert.ok(nlKoEarly.unlockDate && nlKoEarly.unlockDate.startsWith('2027-06-'));
 });
+
+test('International tournaments contain strictly same-confederation nations, ACL Elite/Two never overlap, and legacy saves self-heal', () => {
+  const world = generateFootballWorld(2026, 424242);
+  const tournaments = createInternationalTournaments(world.countries, 2026, 20260904);
+
+  const expectedSizes: Record<string, { conf: string; size: number }> = {
+    intl_uefa_nations_league: { conf: 'UEFA', size: 16 },
+    intl_uefa_euro: { conf: 'UEFA', size: 16 },
+    intl_copa_america: { conf: 'CONMEBOL', size: 8 },
+    intl_afcon: { conf: 'CAF', size: 8 },
+    intl_asian_cup: { conf: 'AFC', size: 16 },
+    intl_gold_cup: { conf: 'CONCACAF', size: 8 },
+    intl_ofc_nations: { conf: 'OFC', size: 4 },
+  };
+
+  for (const t of tournaments) {
+    const spec = expectedSizes[t.id];
+    assert.ok(spec, `Unexpected tournament id ${t.id}`);
+    assert.equal(t.confederation, spec.conf);
+    assert.equal(t.teams.length, spec.size, `${t.name} should have ${spec.size} teams`);
+    for (const tm of t.teams) {
+      assert.equal(
+        tm.confederation,
+        t.confederation,
+        `${t.name} (${t.confederation}) must not include ${tm.name} (${tm.confederation})`
+      );
+    }
+  }
+
+  const afc = tournaments.find((t) => t.id === 'intl_asian_cup')!;
+  const goldCup = tournaments.find((t) => t.id === 'intl_gold_cup')!;
+  assert.equal(afc.teams.some((tm) => ['arg', 'fra', 'ita', 'bra'].includes(tm.countryId)), false);
+  assert.equal(goldCup.teams.some((tm) => ['fra', 'ita', 'arg', 'esp'].includes(tm.countryId)), false);
+
+  // Secondary continental club cups must not overlap primary cups
+  const comps = buildWorldCompetitions(world.countries, world.clubs, world.leagues, 2026, createRng(99));
+  const checkDisjoint = (aId: string, bId: string) => {
+    const a = comps.find((c) => c.id === aId);
+    const b = comps.find((c) => c.id === bId);
+    if (!a || !b) return;
+    const aIds = new Set(a.rounds[0].ties.flatMap((tie) => [tie.homeClubId, tie.awayClubId]));
+    for (const tie of b.rounds[0].ties) {
+      assert.equal(aIds.has(tie.homeClubId), false, `${tie.homeClubId} appeared in both ${aId} and ${bId}`);
+      assert.equal(aIds.has(tie.awayClubId), false, `${tie.awayClubId} appeared in both ${aId} and ${bId}`);
+    }
+  };
+  checkDisjoint('cont_acle', 'cont_acl2');
+  checkDisjoint('cont_lib', 'cont_sud');
+  checkDisjoint('cont_cafcl', 'cont_cafcc');
+
+  // Legacy saves with foreign guest teams injected into AFC / CONCACAF must self-heal on import
+  const career = createNewCareer(createRandomQuickStartConfig(createRng(555)));
+  const exported = JSON.parse(exportCareerJson(career));
+  const rawState = exported.state;
+  const savedAfc = rawState.internationalTournaments.find((t: { id: string }) => t.id === 'intl_asian_cup');
+  const savedGold = rawState.internationalTournaments.find((t: { id: string }) => t.id === 'intl_gold_cup');
+  savedAfc.teams[0] = { ...savedAfc.teams[0], countryId: 'arg', name: 'Argentina', code: 'ARG', confederation: 'CONMEBOL' };
+  savedGold.teams[0] = { ...savedGold.teams[0], countryId: 'fra', name: 'France', code: 'FRA', confederation: 'UEFA' };
+  savedGold.teams[1] = { ...savedGold.teams[1], countryId: 'ita', name: 'Italy', code: 'ITA', confederation: 'UEFA' };
+  // Also simulate an older save missing the newly added AFC/CONCACAF countries
+  rawState.countries = rawState.countries.filter((c: { id: string }) => !['irq', 'jor', 'hon', 'fij'].includes(c.id));
+
+  const healed = importCareerJson(JSON.stringify(exported));
+  assert.ok(healed.state, healed.error);
+  const healedAfc = healed.state.internationalTournaments.find((t) => t.id === 'intl_asian_cup')!;
+  const healedGold = healed.state.internationalTournaments.find((t) => t.id === 'intl_gold_cup')!;
+  assert.equal(healedAfc.teams.length, 16);
+  assert.equal(healedAfc.teams.every((tm) => tm.confederation === 'AFC'), true);
+  assert.equal(healedGold.teams.length, 8);
+  assert.equal(healedGold.teams.every((tm) => tm.confederation === 'CONCACAF'), true);
+});
+
+test('Creative goal scoring gives RB, LB, and CB headers, dribble-and-shoot options, and varied commentary', () => {
+  const mem = createInitialDecisionMemory();
+
+  // 1. Check RB, LB, and CB each receive both header and dribble-and-shoot choices
+  for (const pos of ['RB', 'LB', 'CB'] as const) {
+    const career = createNewCareer({
+      firstName: 'Alex',
+      surname: pos,
+      nationalityId: 'eng',
+      startingAge: 21,
+      hometown: 'London',
+      primaryPosition: pos,
+      preferredFoot: pos === 'LB' ? 'Left' : 'Right',
+      heightCm: pos === 'CB' ? 190 : 178,
+      weightKg: pos === 'CB' ? 84 : 74,
+      playingStyle: 'Modern Defender',
+      archetype: 'Ball Carrier',
+      shirtNumber: pos === 'CB' ? 4 : pos === 'RB' ? 2 : 3,
+      personality: 'Ambitious',
+      pathway: 'Local Talent',
+      difficulty: 'Normal',
+      appearance: {
+        skinTone: '#D6A37C',
+        hairStyle: 'Short',
+        hairColor: '#2A1B12',
+        facialStyle: 'Clean',
+        eyeColor: '#2F241D',
+        bootColor: '#10B981',
+      },
+    });
+
+    let gotHeader = false;
+    let gotDribbleShoot = false;
+    let gotSurgeDribble = false;
+
+    for (let i = 0; i < 80; i++) {
+      const m = generateDynamicMatchKeyMoment(
+        career.player,
+        career.signatureMoves,
+        mem,
+        {
+          minute: 18 + (i % 55),
+          userGoalsFor: 0,
+          userGoalsAgainst: 0,
+          isImportantMatch: false,
+          possessionShare: 52,
+          oppStrength: 70,
+          teamTacticalStyle: 'High Press',
+          teammateName: 'Winger',
+          secondaryTeammateName: 'Striker',
+          recentActionIds: [],
+        },
+        '0 - 0',
+        createRng(4000 + i * 71 + pos.charCodeAt(0))
+      );
+      if (m.choices.some((c) => c.outcomeType === 'shoot' && c.primaryAttr === 'heading')) gotHeader = true;
+      if (m.choices.some((c) => c.outcomeType === 'shoot' && c.id.includes('drib_shoot'))) gotDribbleShoot = true;
+      if (m.choices.some((c) => c.id === 'dyn_mid_def_surge')) gotSurgeDribble = true;
+    }
+
+    assert.ok(gotHeader, `Expected ${pos} to get header scoring chances`);
+    assert.ok(gotDribbleShoot, `Expected ${pos} to get dribble-and-shoot chances`);
+    assert.ok(gotSurgeDribble, `Expected ${pos} to get surging dribble carry options`);
+  }
+
+  // 2. Check autonomous goal commentary is varied and creative (not a single repeated template)
+  const career = createNewCareer({
+    firstName: 'Theo',
+    surname: 'Fullback',
+    nationalityId: 'fra',
+    startingAge: 22,
+    hometown: 'Paris',
+    primaryPosition: 'LB',
+    preferredFoot: 'Left',
+    heightCm: 180,
+    weightKg: 74,
+    playingStyle: 'Attacking Full-Back',
+    archetype: 'Engine',
+    shirtNumber: 3,
+    personality: 'Confident',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+  const fix = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fix.homeClubId);
+  const away = career.clubs.find((c) => c.id === fix.awayClubId);
+  const goalStyles = new Set<string>();
+  let sawSoloNoAssist = false;
+  for (let i = 0; i < 40; i++) {
+    const s = runCompleteAutoMatch(fix, home, away, career.aiPlayers, career.player, 'home', 9000 + i * 53);
+    for (const ev of s.events) {
+      if (ev.type === 'goal') {
+        const prefix = ev.text.split('!')[0] + '!' + (ev.text.split('!')[1] || '').slice(0, 18);
+        goalStyles.add(prefix);
+        if (!ev.assistId) sawSoloNoAssist = true;
+      }
+    }
+  }
+  assert.ok(goalStyles.size >= 6, `Expected diverse creative goal styles, got ${goalStyles.size}`);
+  assert.ok(sawSoloNoAssist, 'Expected solo dribble/long-range goals without fake assists');
+
+  // 3. Surging defender dribble can follow through into a real shot/goal
+  let surgeShots = 0;
+  let surgeGoals = 0;
+  for (let i = 0; i < 80; i++) {
+    const sess = createLiveMatchSession(fix, home, away, career.aiPlayers, career.player, 'home', 'Manual', 7000 + i * 29);
+    const resolved = resolveKeyMomentChoice(
+      sess,
+      {
+        id: 'dyn_mid_def_surge',
+        label: 'Overlap at pace, cut inside & look to shoot',
+        category: 'Attacking',
+        action: 'Defender surging carry',
+        description: 'Drive into space toward goal.',
+        primaryAttr: 'dribbling',
+        difficultyMod: 10,
+        riskLevel: 'High',
+        toneOrStyle: 'Ambitious',
+        outcomeType: 'dribble',
+      },
+      career.player,
+      career.signatureMoves
+    );
+    surgeShots += resolved.userPerf.shots;
+    surgeGoals += resolved.userPerf.goals;
+  }
+  assert.ok(surgeShots >= 15, `Expected defender surging dribble to create shots, got ${surgeShots}/80`);
+  assert.ok(surgeGoals >= 3, `Expected defender surging dribble to score solo goals, got ${surgeGoals}/80`);
+});
+
+test('League, youth league, and cup trophies are awarded, deduplicated, saved in seasonHistory, and hydrated on legacy saves', () => {
+  const career = createNewCareer({
+    firstName: 'Jordan',
+    surname: 'Champ',
+    nationalityId: 'eng',
+    startingAge: 21,
+    hometown: 'London',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 182,
+    weightKg: 76,
+    playingStyle: 'Poacher',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 9,
+    personality: 'Ambitious',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  // 1. Senior league title clinched when all league fixtures finish
+  career.player.squadTier = 'First Team';
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const userLeague = career.leagues.find((l) => l.id === userClub.leagueId)!;
+  for (const row of userLeague.standings) {
+    row.played = 38;
+    if (row.clubId === userClub.id) {
+      row.points = 99;
+      row.won = 32;
+      row.drawn = 3;
+      row.lost = 3;
+      row.gf = 90;
+      row.ga = 22;
+      row.gd = 68;
+    } else {
+      row.points = 70;
+      row.won = 21;
+      row.drawn = 7;
+      row.lost = 10;
+      row.gf = 55;
+      row.ga = 35;
+      row.gd = 20;
+    }
+  }
+  for (const f of userLeague.fixtures) f.played = true;
+
+  const teammate = career.aiPlayers.find((a) => a.clubId === userClub.id)!;
+  const prevTeammateTrophies = teammate.careerStats.trophies;
+
+  const firstMsgs = checkAndAwardCompletedLeagueTrophies(career, false);
+  assert.ok(firstMsgs.length >= 1, 'Expected championship message on clinching senior league');
+  assert.equal(career.trophies?.length, 1);
+  assert.equal(career.trophies![0].name, `${userLeague.name} Champions`);
+  assert.equal(career.trophies![0].competitionType, 'League');
+  assert.ok(userClub.trophies.some((t) => t.includes(`${userLeague.name} Champions`)));
+  assert.ok(career.achievementsUnlocked.includes('First League Title'));
+  assert.ok(career.achievementsUnlocked.includes('First Career Trophy'));
+  assert.ok(career.timeline.some((t) => t.type === 'Trophy'));
+  assert.equal(teammate.careerStats.trophies, prevTeammateTrophies + 1, 'Winning club AI teammate should gain 1 trophy');
+
+  // Calling again should not duplicate trophy or teammate count
+  const dupMsgs = checkAndAwardCompletedLeagueTrophies(career, false);
+  assert.equal(dupMsgs.length, 0);
+  assert.equal(career.trophies?.length, 1);
+  assert.equal(teammate.careerStats.trophies, prevTeammateTrophies + 1);
+
+  // 2. Cup trophy awards cleanly without overwriting league trophy
+  const cupMsg = awardTrophyToUser(career, {
+    name: 'FA Cup',
+    competitionType: 'Domestic Cup',
+    season: career.season,
+    seasonLabel: `${career.season}/${career.season + 1}`,
+    date: career.currentDate,
+    clubOrNation: userClub.name,
+    wonByUser: true,
+  });
+  assert.ok(cupMsg);
+  assert.equal(career.trophies?.length, 2);
+
+  // 3. Youth league title awards a Youth League trophy
+  const youthCareer = createNewCareer({
+    firstName: 'Kai',
+    surname: 'Academy',
+    nationalityId: 'eng',
+    startingAge: 16,
+    hometown: 'Manchester',
+    primaryPosition: 'CAM',
+    preferredFoot: 'Left',
+    heightCm: 173,
+    weightKg: 66,
+    playingStyle: 'Playmaker',
+    archetype: 'Creative Ten',
+    shirtNumber: 10,
+    personality: 'Determined',
+    pathway: 'Academy Prospect',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Fade',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+  const yUserClub = youthCareer.clubs.find((c) => c.id === youthCareer.player.clubId)!;
+  const { youthLeague, youthClubId } = findYouthLeagueAndClub(
+    youthCareer.leagues,
+    yUserClub,
+    youthCareer.clubs,
+    youthCareer.player.squadTier
+  );
+  assert.ok(youthLeague && youthClubId, 'Expected academy player to belong to a youth league');
+  for (const row of youthLeague.standings) {
+    row.played = 20;
+    if (row.clubId === youthClubId) {
+      row.points = 58;
+      row.gd = 40;
+    } else {
+      row.points = 35;
+      row.gd = 5;
+    }
+  }
+  for (const f of youthLeague.fixtures) f.played = true;
+  const yMsgs = checkAndAwardCompletedLeagueTrophies(youthCareer, false);
+  assert.ok(yMsgs.length >= 1, 'Expected youth league trophy message');
+  assert.equal(youthCareer.trophies![0].competitionType, 'Youth League');
+
+  // 4. Season rollover snapshots trophies into seasonHistory
+  career.currentDate = `${career.season + 1}-06-14`;
+  const adv = advanceCalendarDays(career, 2);
+  assert.ok(adv.state.seasonHistory.length >= 1);
+  assert.ok(adv.state.seasonHistory[0].trophies.includes(`${userLeague.name} Champions`));
+  assert.ok(adv.state.seasonHistory[0].trophies.includes('FA Cup'));
+
+  // 5. Legacy save missing trophies hydrates cleanly to []
+  const raw = JSON.parse(exportCareerJson(career));
+  if (raw.state) delete raw.state.trophies;
+  delete raw.trophies;
+  const reimported = importCareerJson(JSON.stringify(raw));
+  assert.ok(reimported.state, reimported.error || 'Expected valid reimported state');
+  assert.ok(Array.isArray(reimported.state.trophies) && reimported.state.trophies.length === 0);
+});
+
+
 

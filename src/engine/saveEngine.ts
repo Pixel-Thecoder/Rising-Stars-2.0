@@ -2,6 +2,7 @@ import { GameState, SaveSlotMetadata } from '../types/game';
 import { createInitialSignatureMoves } from './signatureMovesEngine';
 import { computeAllLeagueRankings } from './leagueRankingEngine';
 import { createInternationalTournaments } from './internationalTournamentsEngine';
+import { ALL_COUNTRIES } from '../data/countriesAndLeagues';
 
 const DB_NAME = 'rising_star_v8_db';
 const DB_VERSION = 1;
@@ -196,8 +197,39 @@ export function hydrateV10Defaults(raw: GameState): GameState {
           raw.competitions || []
         );
 
+  const existingCountries = Array.isArray(raw.countries) ? raw.countries : [];
+  const existingCountryIds = new Set(existingCountries.map((c) => c.id));
+  const mergedCountries = [
+    ...existingCountries,
+    ...ALL_COUNTRIES.filter((c) => !existingCountryIds.has(c.id)),
+  ];
+
+  const freshIntl = createInternationalTournaments(mergedCountries, raw.season || 2026);
+  const freshById = new Map(freshIntl.map((t) => [t.id, t]));
+  const internationalTournaments =
+    Array.isArray(raw.internationalTournaments) && raw.internationalTournaments.length > 0
+      ? raw.internationalTournaments.map((t) => {
+          const hasForeignTeam =
+            !Array.isArray(t.teams) || t.teams.some((tm) => tm.confederation !== t.confederation);
+          const isLegacySmallAsianCup =
+            t.id === 'intl_asian_cup' &&
+            t.phase === 'GroupStage' &&
+            t.groupMatches.every((m) => !m.played) &&
+            t.teams.length < 16;
+          if ((hasForeignTeam || isLegacySmallAsianCup) && freshById.has(t.id)) {
+            const replacement = freshById.get(t.id)!;
+            return {
+              ...replacement,
+              history: Array.isArray(t.history) ? t.history : replacement.history,
+            };
+          }
+          return t;
+        })
+      : freshIntl;
+
   const hydrated: GameState = {
     ...raw,
+    countries: mergedCountries,
     settings: {
       difficulty: raw.settings?.difficulty || 'Normal',
       matchMode: raw.settings?.matchMode || 'Hybrid',
@@ -222,10 +254,8 @@ export function hydrateV10Defaults(raw: GameState): GameState {
     },
     leagueRankings,
     leagueRankingHistory: Array.isArray(raw.leagueRankingHistory) ? raw.leagueRankingHistory : [],
-    internationalTournaments:
-      Array.isArray(raw.internationalTournaments) && raw.internationalTournaments.length > 0
-        ? raw.internationalTournaments
-        : createInternationalTournaments(raw.countries || [], raw.season || 2026),
+    trophies: Array.isArray(raw.trophies) ? raw.trophies : [],
+    internationalTournaments,
   };
   return hydrated;
 }

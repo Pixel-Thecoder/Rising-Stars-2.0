@@ -19,6 +19,7 @@ import {
   SponsorshipOffer,
   StartingPathway,
   TransferOffer,
+  TrophyRecord,
   UserPlayer,
 } from '../types/game';
 import {
@@ -44,6 +45,7 @@ import {
   advanceCupRound,
   applyMatchResultToStandings,
   simulateAllWorldFixturesUpToDate,
+  sortLeagueStandings,
 } from './competitionEngine';
 import { createInitialWorldCup, getWorldCupRunnerUpName } from './worldCupEngine';
 import {
@@ -407,6 +409,7 @@ export function createNewCareer(config: NewCareerConfig): GameState {
     ],
     seasonHistory: [],
     awardsHistory: [],
+    trophies: [],
     achievementsUnlocked: [],
     worldCup,
     worldCupHistory: [],
@@ -673,8 +676,25 @@ export function advanceCalendarDays(state: GameState, days: number): { state: Ga
         body: `Historic celebrations follow the conclusion of the ${comp.name}.`,
         isUserRelated: comp.winnerClubId === state.player.clubId,
       });
+      if (comp.winnerClubId === state.player.clubId) {
+        const userClub = clubsById.get(state.player.clubId);
+        const trophyMsg = awardTrophyToUser(state, {
+          name: `${comp.name}`,
+          competitionType: comp.type === 'Continental' ? 'Continental' : 'Domestic Cup',
+          season: state.season,
+          seasonLabel: `${state.season}/${state.season + 1}`,
+          date: newDate,
+          clubOrNation: userClub?.name || 'Your Club',
+          wonByUser: true,
+        });
+        if (trophyMsg) notifications.push(trophyMsg);
+      }
     }
   }
+
+  // Check if any league just finished its season schedule and crown champions immediately
+  const leagueTrophyMsgs = checkAndAwardCompletedLeagueTrophies(state, false);
+  notifications.push(...leagueTrophyMsgs);
 
   // Check National Team call-up periodically
   const userCountry = state.countries.find((c) => c.name === state.player.nationality);
@@ -1021,6 +1041,8 @@ export function processMatchCompletion(
     state.dayOfSeason * 1337 + 97,
     state.upcomingFixtures[0]?.id
   );
+  const leagueMsgs = checkAndAwardCompletedLeagueTrophies(state, false);
+  milestoneMsgs.push(...leagueMsgs);
   state.updatedAt = new Date().toISOString();
 
   return { state: { ...state }, milestoneMsgs };
@@ -1100,11 +1122,142 @@ export function computeSeasonalAwards(
   ];
 }
 
+export function awardTrophyToUser(
+  state: GameState,
+  record: Omit<TrophyRecord, 'id'>
+): string | null {
+  if (!Array.isArray(state.trophies)) state.trophies = [];
+  const exists = state.trophies.some(
+    (t) =>
+      t.season === record.season &&
+      t.name === record.name &&
+      t.clubOrNation === record.clubOrNation
+  );
+  if (exists) return null;
+
+  const full: TrophyRecord = {
+    ...record,
+    id: `tr_${record.season}_${record.competitionType}_${state.trophies.length + 1}`,
+  };
+  state.trophies.unshift(full);
+
+  const p = state.player;
+  p.confidence = Math.min(100, p.confidence + 12);
+  p.coachTrust = Math.min(100, p.coachTrust + 8);
+  p.teamTrust = Math.min(100, p.teamTrust + 8);
+  p.reputation.local = Math.min(100, p.reputation.local + 8);
+  p.reputation.national = Math.min(100, p.reputation.national + 10);
+  if (record.competitionType === 'Continental' || record.competitionType === 'World Cup' || record.competitionType === 'International') {
+    p.reputation.international = Math.min(100, p.reputation.international + 12);
+  }
+
+  if (!state.achievementsUnlocked.includes('First Career Trophy')) {
+    state.achievementsUnlocked.push('First Career Trophy');
+  }
+  if ((record.competitionType === 'League' || record.competitionType === 'Youth League') && !state.achievementsUnlocked.includes('First League Title')) {
+    state.achievementsUnlocked.push('First League Title');
+  }
+
+  for (const obj of state.objectives) {
+    if (!obj.completed && obj.metric === 'trophies') {
+      obj.progress += 1;
+      if (obj.progress >= obj.target) {
+        obj.completed = true;
+      }
+    }
+  }
+
+  state.timeline.unshift({
+    id: `tl_tr_${Date.now()}_${state.trophies.length}`,
+    date: record.date,
+    season: record.season,
+    type: 'Trophy',
+    title: `Won ${record.name}`,
+    description: `${record.clubOrNation} lifted the ${record.name} (${record.seasonLabel}).`,
+  });
+
+  state.news.unshift({
+    id: `news_tr_${Date.now()}_${state.trophies.length}`,
+    date: record.date,
+    category: record.competitionType === 'World Cup' ? 'World Cup' : record.competitionType === 'International' ? 'International' : 'Club',
+    headline: `CHAMPIONS! ${record.clubOrNation} win the ${record.name}`,
+    body: `${p.firstName} ${p.surname} celebrates lifting the ${record.name} (${record.seasonLabel}) as the trophy enters the career cabinet.`,
+    isUserRelated: true,
+  });
+
+  return `CHAMPIONS! Won the ${record.name} (${record.seasonLabel}) — Trophy added to your cabinet!`;
+}
+
+export function checkAndAwardCompletedLeagueTrophies(
+  state: GameState,
+  forceAll = false
+): string[] {
+  const msgs: string[] = [];
+  const p = state.player;
+  const userClub = state.clubs.find((c) => c.id === p.clubId);
+  if (!userClub) return msgs;
+
+  const isYouthTier = p.squadTier !== 'First Team' && p.squadTier !== 'Reserve';
+  const { youthLeague, youthClubId } = findYouthLeagueAndClub(state.leagues, userClub, state.clubs, p.squadTier);
+  const seasonLabel = `${state.season}/${state.season + 1}`;
+  const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
+
+  for (const lg of state.leagues) {
+    if (!lg.standings || lg.standings.length === 0) continue;
+    const allPlayed = lg.fixtures.length > 0 && lg.fixtures.every((f) => f.played);
+    if (!forceAll && !allPlayed) continue;
+
+    const sorted = sortLeagueStandings(lg.standings);
+    const champRow = sorted[0];
+    if (!champRow || champRow.played === 0) continue;
+
+    const trophyLabel = `${lg.name} Champions (${seasonLabel})`;
+    const champClub = clubsById.get(champRow.clubId);
+    if (champClub && !champClub.trophies.includes(trophyLabel)) {
+      champClub.trophies.push(trophyLabel);
+      for (const ai of state.aiPlayers) {
+        if (ai.clubId === champClub.id) {
+          ai.careerStats.trophies += 1;
+        }
+      }
+    }
+
+    const userWonSeniorLeague = !isYouthTier && !lg.isYouth && champRow.clubId === userClub.id;
+    const userWonYouthLeague = isYouthTier && youthLeague?.id === lg.id && champRow.clubId === youthClubId;
+    const userWonSeniorWithoutYouth = isYouthTier && !youthLeague && !lg.isYouth && champRow.clubId === userClub.id;
+
+    if (userWonSeniorLeague || userWonYouthLeague || userWonSeniorWithoutYouth) {
+      const displayTeam = userWonYouthLeague ? `${userClub.name} ${p.squadTier}` : userClub.name;
+      const msg = awardTrophyToUser(state, {
+        name: `${lg.name} Champions`,
+        competitionType: lg.isYouth ? 'Youth League' : 'League',
+        season: state.season,
+        seasonLabel,
+        date: state.currentDate,
+        clubOrNation: displayTeam,
+        wonByUser: true,
+      });
+      if (msg) msgs.push(msg);
+    }
+  }
+
+  return msgs;
+}
+
 function processSeasonTransition(state: GameState, rng: () => number): string[] {
   const msgs: string[] = [];
   const p = state.player;
   const userClub = state.clubs.find((c) => c.id === p.clubId)!;
   const userLeague = state.leagues.find((l) => l.id === userClub.leagueId);
+
+  // Award league champions BEFORE resetting league tables for the new campaign
+  const leagueTrophyMsgs = checkAndAwardCompletedLeagueTrophies(state, true);
+  msgs.push(...leagueTrophyMsgs);
+
+  // Collect all trophies earned during the completed season for seasonHistory
+  const seasonTrophies = (state.trophies || [])
+    .filter((t) => t.season === state.season)
+    .map((t) => t.name);
 
   // Snapshot completed season
   const sClub = p.stats.currentSeasonClub;
@@ -1118,7 +1271,7 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
     goals: sClub.goals,
     assists: sClub.assists,
     avgRating: avgRat,
-    trophies: [],
+    trophies: seasonTrophies,
   });
 
   // Compute Seasonal Individual Awards (Ballon d'Or, Golden Boy, European Golden Shoe)
