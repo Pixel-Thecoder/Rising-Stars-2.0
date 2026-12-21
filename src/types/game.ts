@@ -197,6 +197,7 @@ export interface PlayerCareerStats {
   youthInternational: StatsBucket;
   seniorInternational: StatsBucket;
   currentSeasonClub: StatsBucket;
+  currentSeasonCup?: StatsBucket;
   currentSeasonIntl: StatsBucket;
 }
 
@@ -321,6 +322,9 @@ export interface AIPlayer {
     assists: number;
     cleanSheets: number;
     avgRating: number;
+    cupAppearances?: number;
+    cupGoals?: number;
+    cupAssists?: number;
   };
   careerStats: {
     appearances: number;

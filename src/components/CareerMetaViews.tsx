@@ -145,7 +145,22 @@ export const StatisticsView: React.FC<{ state: GameState }> = ({ state }) => {
   const club = state.clubs.find((c) => c.id === state.player.clubId);
   const league = state.leagues.find((l) => l.id === club?.leagueId);
   const leagueInfo = getLeagueStrengthInfo(state.leagueRankings, league?.id);
+  const cupBucket = s.currentSeasonCup;
+  const leagueSeasonBucket = {
+    ...s.currentSeasonClub,
+    appearances: Math.max(0, s.currentSeasonClub.appearances - (cupBucket?.appearances || 0)),
+    starts: Math.max(0, s.currentSeasonClub.starts - (cupBucket?.starts || 0)),
+    minutes: Math.max(0, s.currentSeasonClub.minutes - (cupBucket?.minutes || 0)),
+    goals: Math.max(0, s.currentSeasonClub.goals - (cupBucket?.goals || 0)),
+    assists: Math.max(0, s.currentSeasonClub.assists - (cupBucket?.assists || 0)),
+    cleanSheets: Math.max(0, s.currentSeasonClub.cleanSheets - (cupBucket?.cleanSheets || 0)),
+    ratingSum: Math.max(0, s.currentSeasonClub.ratingSum - (cupBucket?.ratingSum || 0)),
+  };
   const rows = [
+    { label: 'This Season (League / Golden Boot)', b: leagueSeasonBucket },
+    ...(cupBucket && cupBucket.appearances > 0
+      ? [{ label: 'This Season (UEFA & Cups)', b: cupBucket }]
+      : []),
     { label: 'Youth Academy Club', b: s.youthClub },
     { label: 'Senior Club', b: s.seniorClub },
     { label: 'Youth International', b: s.youthInternational },
@@ -247,7 +262,7 @@ export const CareerHistoryView: React.FC<{
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-400 hidden sm:inline">
-              League titles, cups, continental &amp; international honors
+              League titles, cups, Golden Boots &amp; international honors
             </span>
             {onSyncTrophies && (
               <button
@@ -256,14 +271,14 @@ export const CareerHistoryView: React.FC<{
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 border border-white/10 transition-colors cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-                Sync Trophies
+                Sync Trophies &amp; Golden Boots
               </button>
             )}
           </div>
         </div>
         {trophies.length === 0 ? (
           <p className="text-xs text-slate-400">
-            No trophies lifted yet. Finish top of your league, win a domestic or continental cup, or claim an international title to fill your cabinet.
+            No trophies or Golden Boots lifted yet. Finish top of your league, win a cup or international title, or claim a Golden Boot to fill your cabinet.
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">

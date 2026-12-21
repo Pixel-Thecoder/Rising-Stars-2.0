@@ -392,7 +392,10 @@ export const CompetitionsView: React.FC<{
       {tab === 'leaders' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="bg-[#101829] border border-white/8 rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-white mb-3">Golden Boot Race ({league.name})</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+              <h3 className="text-sm font-semibold text-white">Golden Boot Race ({league.name})</h3>
+              <span className="text-[11px] text-slate-400">League only · UEFA &amp; cup goals excluded</span>
+            </div>
             <div className="space-y-1 text-xs">
               {topScorers.map((pl, idx) => (
                 <div
@@ -421,7 +424,10 @@ export const CompetitionsView: React.FC<{
           </div>
 
           <div className="bg-[#101829] border border-white/8 rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-white mb-3">Assist Leaders ({league.name})</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+              <h3 className="text-sm font-semibold text-white">Assist Leaders ({league.name})</h3>
+              <span className="text-[11px] text-slate-400">League only</span>
+            </div>
             <div className="space-y-1 text-xs">
               {topAssisters.map((pl, idx) => (
                 <div

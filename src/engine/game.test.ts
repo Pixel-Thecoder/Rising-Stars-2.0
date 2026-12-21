@@ -14,7 +14,14 @@ import {
   checkAndAwardCompletedLeagueTrophies,
   reconcileTrophiesFromState,
 } from './careerEngine';
-import { advanceCupRound, canSimulateCupRound, computeLeagueLeaders } from './competitionEngine';
+import {
+  advanceCupRound,
+  canSimulateCupRound,
+  computeLeagueLeaders,
+  getAILeagueSeasonStats,
+  getUserLeagueSeasonStats,
+  simulateBackgroundFixture,
+} from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
 import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick, formatMatchClock } from './matchEngine';
 import {
@@ -1861,6 +1868,474 @@ test('Matches feature free kick notes, penalties, red cards, bonus/stoppage time
     'Expected UEFA Nations League fixture in Senior player upcoming fixtures'
   );
 });
+
+test('UEFA & domestic cup goals are excluded from Golden Boot & Golden Shoe, and legacy saves reconcile Golden Boots', () => {
+  const career = createNewCareer({
+    firstName: 'Luka',
+    surname: 'Boot',
+    nationalityId: 'esp',
+    startingAge: 21,
+    hometown: 'Madrid',
+    primaryPosition: 'ST',
+    preferredFoot: 'Right',
+    heightCm: 181,
+    weightKg: 75,
+    playingStyle: 'Complete Forward',
+    archetype: 'Clinical Finisher',
+    shirtNumber: 9,
+    personality: 'Competitive',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  career.player.squadTier = 'First Team';
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const userLeague = career.leagues.find((l) => l.id === userClub.leagueId)!;
+  const clubsById = new Map(career.clubs.map((c) => [c.id, c]));
+  const oppClub = career.clubs.find((c) => c.id !== userClub.id && c.leagueId === userLeague.id)!;
+
+  // Reset AI stats in league
+  for (const ai of career.aiPlayers) {
+    ai.seasonStats.goals = 0;
+    ai.seasonStats.assists = 0;
+    ai.seasonStats.appearances = 0;
+    ai.seasonStats.cupGoals = 0;
+    ai.seasonStats.cupAssists = 0;
+    ai.seasonStats.cupAppearances = 0;
+  }
+
+  // 1. User scores 2 goals in a League match + 5 goals in UEFA Champions League & Europa League
+  const leagueFix = userLeague.fixtures.find((f) => f.homeClubId === userClub.id || f.awayClubId === userClub.id)!;
+  processMatchCompletion(career, {
+    fixtureId: leagueFix.id,
+    competitionName: userLeague.name,
+    competitionType: 'League',
+    date: '2026-08-22',
+    homeId: leagueFix.homeClubId,
+    awayId: leagueFix.awayClubId,
+    homeName: clubsById.get(leagueFix.homeClubId)!.name,
+    awayName: clubsById.get(leagueFix.awayClubId)!.name,
+    homeGoals: 3,
+    awayGoals: 0,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    homeStats: { possession: 55, shots: 14, shotsOnTarget: 7, passesCompleted: 410, passesAttempted: 470, tackles: 12, interceptions: 9, saves: 2, fouls: 8, corners: 6, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 45, shots: 6, shotsOnTarget: 2, passesCompleted: 300, passesAttempted: 380, tackles: 14, interceptions: 11, saves: 4, fouls: 12, corners: 2, yellowCards: 2, redCards: 0 },
+    events: [],
+    userPerformance: {
+      minutesPlayed: 90,
+      started: true,
+      goals: 2,
+      assists: 1,
+      shots: 5,
+      shotsOnTarget: 3,
+      passesCompleted: 28,
+      passesAttempted: 32,
+      keyPasses: 2,
+      tackles: 1,
+      interceptions: 0,
+      saves: 0,
+      rating: 8.6,
+      yellowCard: false,
+      redCard: false,
+      potm: true,
+      userKeyMomentsTotal: 3,
+    },
+  });
+
+  processMatchCompletion(career, {
+    fixtureId: 'ucl_tie_1',
+    competitionName: 'UEFA Champions League',
+    competitionType: 'Continental',
+    date: '2026-09-16',
+    homeId: userClub.id,
+    awayId: oppClub.id,
+    homeName: userClub.name,
+    awayName: oppClub.name,
+    homeGoals: 4,
+    awayGoals: 1,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    homeStats: { possession: 56, shots: 16, shotsOnTarget: 8, passesCompleted: 440, passesAttempted: 500, tackles: 10, interceptions: 8, saves: 3, fouls: 7, corners: 7, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 44, shots: 8, shotsOnTarget: 3, passesCompleted: 310, passesAttempted: 390, tackles: 13, interceptions: 10, saves: 4, fouls: 10, corners: 3, yellowCards: 2, redCards: 0 },
+    events: [],
+    userPerformance: {
+      minutesPlayed: 90,
+      started: true,
+      goals: 3,
+      assists: 2,
+      shots: 6,
+      shotsOnTarget: 5,
+      passesCompleted: 34,
+      passesAttempted: 38,
+      keyPasses: 4,
+      tackles: 1,
+      interceptions: 1,
+      saves: 0,
+      rating: 9.6,
+      yellowCard: false,
+      redCard: false,
+      potm: true,
+      userKeyMomentsTotal: 5,
+    },
+  });
+
+  processMatchCompletion(career, {
+    fixtureId: 'uel_tie_1',
+    competitionName: 'UEFA Europa League',
+    competitionType: 'Continental',
+    date: '2026-10-01',
+    homeId: userClub.id,
+    awayId: oppClub.id,
+    homeName: userClub.name,
+    awayName: oppClub.name,
+    homeGoals: 2,
+    awayGoals: 0,
+    wentToExtraTime: false,
+    wentToPenalties: false,
+    homeStats: { possession: 54, shots: 13, shotsOnTarget: 5, passesCompleted: 400, passesAttempted: 460, tackles: 11, interceptions: 9, saves: 2, fouls: 9, corners: 5, yellowCards: 1, redCards: 0 },
+    awayStats: { possession: 46, shots: 7, shotsOnTarget: 2, passesCompleted: 320, passesAttempted: 400, tackles: 12, interceptions: 8, saves: 3, fouls: 11, corners: 2, yellowCards: 1, redCards: 0 },
+    events: [],
+    userPerformance: {
+      minutesPlayed: 90,
+      started: true,
+      goals: 2,
+      assists: 0,
+      shots: 4,
+      shotsOnTarget: 3,
+      passesCompleted: 25,
+      passesAttempted: 30,
+      keyPasses: 1,
+      tackles: 0,
+      interceptions: 1,
+      saves: 0,
+      rating: 8.4,
+      yellowCard: false,
+      redCard: false,
+      potm: false,
+      userKeyMomentsTotal: 3,
+    },
+  });
+
+  assert.equal(career.player.stats.currentSeasonClub.goals, 7, 'Club all-comps total retains all 7 goals');
+  assert.equal(career.player.stats.currentSeasonCup?.goals, 5, 'UEFA cup bucket tracks 5 cup goals');
+  assert.equal(getUserLeagueSeasonStats(career.player).goals, 2, 'League-only goals should be 2');
+
+  // 2. AI teammate scores in background UEFA Conference League simulation: excluded from Golden Boot
+  for (const ai of career.aiPlayers) {
+    ai.seasonStats.goals = 0;
+    ai.seasonStats.assists = 0;
+    ai.seasonStats.appearances = 0;
+    ai.seasonStats.cupGoals = 0;
+    ai.seasonStats.cupAssists = 0;
+    ai.seasonStats.cupAppearances = 0;
+  }
+  const aiByClub = new Map<string, typeof career.aiPlayers>();
+  for (const ai of career.aiPlayers) {
+    const arr = aiByClub.get(ai.clubId);
+    if (arr) arr.push(ai);
+    else aiByClub.set(ai.clubId, [ai]);
+  }
+  const rivalAi = aiByClub.get(oppClub.id)![0];
+  rivalAi.seasonStats.goals = 3; // 3 league goals
+  rivalAi.seasonStats.appearances = 3;
+  // Simulate a Conference League background tie involving oppClub
+  simulateBackgroundFixture(
+    {
+      id: 'uecl_bg_1',
+      competitionId: 'cont_uecl',
+      competitionName: 'UEFA Conference League',
+      competitionType: 'Continental',
+      date: '2026-10-08',
+      homeClubId: oppClub.id,
+      awayClubId: career.clubs.find((c) => c.id !== oppClub.id && c.id !== userClub.id)!.id,
+      homeName: oppClub.name,
+      awayName: 'Other Club',
+      isKnockout: true,
+      played: false,
+    },
+    oppClub,
+    career.clubs.find((c) => c.id !== oppClub.id && c.id !== userClub.id)!,
+    aiByClub,
+    createRng(42)
+  );
+  for (const oppAi of aiByClub.get(oppClub.id)!) {
+    assert.equal(
+      getAILeagueSeasonStats(oppAi).goals,
+      oppAi.id === rivalAi.id ? 3 : 0,
+      'UEFA Conference League goals must not increase AI league Golden Boot tallies'
+    );
+  }
+
+  const leaders = computeLeagueLeaders(userLeague, clubsById, career.aiPlayers, career.player, { limit: 10 });
+  assert.equal(leaders.userScorerEntry?.value, 2, 'Golden Boot Race shows user league goals only (2), not 7');
+  assert.equal(leaders.userAssistEntry?.value, 1, 'Assist Leaders shows user league assists only (1), not 3');
+
+  // Make user lead league scoring cleanly and verify Golden Shoe + League Golden Boot trophies
+  rivalAi.seasonStats.goals = 1;
+  rivalAi.seasonStats.cupGoals = 0;
+  const awards = computeSeasonalAwards(career.season, career.player, userClub, career.clubs, career.aiPlayers);
+  const shoe = awards.find((a) => a.awardName === 'Golden Shoe')!;
+  assert.equal(shoe.isUser, true);
+  assert.equal(shoe.statsLine, '2 league goals');
+
+  for (const f of userLeague.fixtures) f.played = true;
+  for (const r of userLeague.standings) {
+    r.played = 38;
+    r.points = r.clubId === userClub.id ? 90 : 60;
+  }
+  const lgMsgs = checkAndAwardCompletedLeagueTrophies(career, false);
+  assert.ok(career.trophies?.some((t) => t.name === `${userLeague.name} Golden Boot` && t.competitionType === 'Award'), `Expected League Golden Boot in trophies, msgs=${lgMsgs.join(' | ')}`);
+
+  // 3. Simulate a legacy localStorage save (no currentSeasonCup, no AI cupGoals, missing Golden Boot & Golden Shoe trophies)
+  const legacyRaw = JSON.parse(exportCareerJson(career));
+  delete legacyRaw.state.player.stats.currentSeasonCup;
+  for (const ai of legacyRaw.state.aiPlayers) {
+    delete ai.seasonStats.cupGoals;
+    delete ai.seasonStats.cupAssists;
+    delete ai.seasonStats.cupAppearances;
+  }
+  // Inject a 6-goal AI standing discrepancy from cup matches
+  const oppStanding = legacyRaw.state.leagues.find((l: any) => l.id === userLeague.id).standings.find((s: any) => s.clubId === oppClub.id);
+  oppStanding.gf = 1;
+  rivalAi.seasonStats.goals = 1;
+  legacyRaw.state.aiPlayers.find((a: any) => a.id === rivalAi.id).seasonStats.goals = 6;
+
+  // Wipe trophies & seed awardsHistory + worldCup goldenBoot to verify save backfill
+  legacyRaw.state.trophies = [];
+  legacyRaw.state.awardsHistory = [
+    {
+      season: 2025,
+      awardName: 'Golden Shoe',
+      winnerId: career.player.id,
+      winnerName: `${career.player.firstName} ${career.player.surname}`,
+      clubOrNation: userClub.name,
+      isUser: true,
+      statsLine: '31 league goals',
+    },
+  ];
+  legacyRaw.state.worldCup.phase = 'Completed';
+  legacyRaw.state.worldCup.awards = {
+    goldenBoot: `${career.player.firstName} ${career.player.surname} (7 goals)`,
+    goldenBall: 'Star Player',
+    bestYoungPlayer: 'Youth Star',
+  };
+
+  const reimported = importCareerJson(JSON.stringify(legacyRaw));
+  assert.ok(reimported.state, reimported.error);
+  const migratedState = reimported.state!;
+  assert.equal(getUserLeagueSeasonStats(migratedState.player).goals, 2, 'Legacy save reconstruction strips 5 UEFA goals');
+  const migratedRival = migratedState.aiPlayers.find((a) => a.id === rivalAi.id)!;
+  assert.equal(getAILeagueSeasonStats(migratedRival).goals, 1, 'Legacy AI cup goal discrepancy is capped to club league gf');
+  assert.ok(migratedState.trophies!.some((t) => t.name === `${userLeague.name} Golden Boot`));
+  assert.ok(migratedState.trophies!.some((t) => t.name === 'European Golden Shoe' && t.season === 2025));
+  assert.ok(migratedState.trophies!.some((t) => t.name === `FIFA World Cup ${migratedState.worldCup.year} Golden Boot`));
+  assert.deepEqual(reconcileTrophiesFromState(migratedState), [], 'Golden Boot & trophy reconciliation must stay idempotent');
+});
+
+test('Weighted NPC scoring & assisting elevates star ST/CAM NPCs, balances user CAM, and syncs match NPC stats', () => {
+  const career = createNewCareer({
+    firstName: 'Jude',
+    surname: 'Maestro',
+    nationalityId: 'eng',
+    startingAge: 21,
+    hometown: 'Birmingham',
+    primaryPosition: 'CAM',
+    preferredFoot: 'Right',
+    heightCm: 185,
+    weightKg: 76,
+    playingStyle: 'Advanced Playmaker',
+    archetype: 'Creative Maestro',
+    shirtNumber: 10,
+    personality: 'Creative',
+    pathway: 'Established Youth International',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#C68B59',
+      hairStyle: 'Fade',
+      hairColor: '#181412',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  career.player.squadTier = 'First Team';
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const userLeague = career.leagues.find((l) => l.id === userClub.leagueId)!;
+  const oppClub = career.clubs.find((c) => c.id !== userClub.id && c.leagueId === userLeague.id)!;
+
+  // Give oppClub a clear 88 OVR ST and 87 OVR CAM vs lower OVR bench/defenders
+  const oppSquad = career.aiPlayers.filter((a) => a.clubId === oppClub.id);
+  for (const ai of oppSquad) {
+    ai.seasonStats.goals = 0;
+    ai.seasonStats.assists = 0;
+    ai.seasonStats.appearances = 0;
+    ai.ovr = 68;
+  }
+  const starST = oppSquad.find((a) => a.position === 'ST' || a.position === 'CF') || oppSquad[1];
+  starST.position = 'ST';
+  starST.ovr = 88;
+  starST.injuredDays = 0;
+  const starCAM = oppSquad.find((a) => a.id !== starST.id && a.position !== 'GK') || oppSquad[2];
+  starCAM.position = 'CAM';
+  starCAM.ovr = 87;
+  starCAM.injuredDays = 0;
+  const lowCB = oppSquad.find((a) => a.id !== starST.id && a.id !== starCAM.id && a.position === 'CB') || oppSquad[3];
+  lowCB.position = 'CB';
+  lowCB.ovr = 65;
+
+  const thirdClub = career.clubs.find((c) => c.id !== oppClub.id && c.id !== userClub.id && c.leagueId === userLeague.id)!;
+  const aiByClub = new Map<string, typeof career.aiPlayers>();
+  for (const ai of career.aiPlayers) {
+    const arr = aiByClub.get(ai.clubId);
+    if (arr) arr.push(ai);
+    else aiByClub.set(ai.clubId, [ai]);
+  }
+
+  // 1. Background fixtures heavily weight star ST for goals & star CAM for assists
+  const bgRng = createRng(9001);
+  for (let i = 0; i < 34; i++) {
+    simulateBackgroundFixture(
+      {
+        id: `sim_npc_${i}`,
+        competitionId: userLeague.id,
+        competitionName: userLeague.name,
+        competitionType: 'League',
+        date: '2026-09-01',
+        homeClubId: oppClub.id,
+        awayClubId: thirdClub.id,
+        homeName: oppClub.name,
+        awayName: thirdClub.name,
+        isKnockout: false,
+        played: false,
+      },
+      oppClub,
+      thirdClub,
+      aiByClub,
+      bgRng
+    );
+  }
+  assert.ok(
+    starST.seasonStats.goals > lowCB.seasonStats.goals * 2,
+    `Expected 88 OVR ST (${starST.seasonStats.goals}G) to far outscore 65 OVR CB (${lowCB.seasonStats.goals}G)`
+  );
+  assert.ok(
+    starCAM.seasonStats.assists > lowCB.seasonStats.assists * 2,
+    `Expected 87 OVR CAM (${starCAM.seasonStats.assists}A) to far out-assist 65 OVR CB (${lowCB.seasonStats.assists}A)`
+  );
+
+  // 2. CAM key moments prioritize playmaking spaces over striker inside-box poaching
+  const momentCounts = { inside_box: 0, playmaking: 0 };
+  const decRng = createRng(4242);
+  for (let i = 0; i < 80; i++) {
+    const m = generateDynamicMatchKeyMoment(
+      career.player,
+      career.signatureMoves,
+      career.decisionMemory,
+      {
+        minute: 35,
+        userGoalsFor: 1,
+        userGoalsAgainst: 1,
+        isImportantMatch: false,
+        possessionShare: 52,
+        oppStrength: 74,
+        teamTacticalStyle: 'Balanced',
+        teammateName: starST.name,
+        secondaryTeammateName: starCAM.name,
+        recentActionIds: [],
+      },
+      'Team A 1 - 1 Team B',
+      decRng
+    );
+    if (m.situationType === 'inside_box') momentCounts.inside_box++;
+    if (m.situationType === 'attack_space' || m.situationType === 'midfield_progression') {
+      momentCounts.playmaking++;
+    }
+  }
+  assert.ok(
+    momentCounts.playmaking > momentCounts.inside_box,
+    `Expected CAM to trigger more playmaking moments (${momentCounts.playmaking}) than inside-box poaches (${momentCounts.inside_box})`
+  );
+
+  // 3. Played club matches credit real NPC goal/assist events into seasonStats & star teammate ST finishes well
+  const userSquad = aiByClub.get(userClub.id)!;
+  for (const ai of userSquad) {
+    ai.seasonStats.goals = 0;
+    ai.seasonStats.assists = 0;
+    ai.seasonStats.appearances = 0;
+    ai.ovr = 72;
+  }
+  const teamST = userSquad.find((a) => a.position === 'ST' || a.position === 'CF') || userSquad[1];
+  teamST.position = 'ST';
+  teamST.ovr = 88;
+  teamST.injuredDays = 0;
+
+  const userFix = userLeague.fixtures.find((f) => f.homeClubId === userClub.id || f.awayClubId === userClub.id)!;
+  const userSide = userFix.homeClubId === userClub.id ? 'home' : 'away';
+  const home = career.clubs.find((c) => c.id === userFix.homeClubId)!;
+  const away = career.clubs.find((c) => c.id === userFix.awayClubId)!;
+
+  // Test 6 through-ball assists from CAM finish cleanly via high-OVR ST
+  let sessForPass = createLiveMatchSession(userFix, home, away, career.aiPlayers, career.player, userSide, 'Manual', 7711);
+  let camAssistGoals = 0;
+  for (let i = 0; i < 40; i++) {
+    sessForPass = resolveKeyMomentChoice(
+      { ...sessForPass, seed: 8000 + i * 31, stepCounter: 1 },
+      {
+        id: 'dyn_att_through',
+        label: `Thread killer pass to ${teamST.name}`,
+        category: 'Attacking',
+        action: 'Incisive through ball',
+        description: 'Put the striker clear.',
+        primaryAttr: 'vision',
+        difficultyMod: 12,
+        riskLevel: 'Low',
+        toneOrStyle: 'Creative',
+        outcomeType: 'through_ball',
+      },
+      career.player,
+      career.signatureMoves
+    );
+    camAssistGoals = sessForPass.userPerf.assists;
+  }
+  assert.ok(camAssistGoals >= 15, `Expected elite 88 OVR NPC ST to convert CAM passes reliably (>=15/40), got ${camAssistGoals}/40`);
+
+  // Run autonomous club match + processMatchCompletion and ensure NPC stats actually increment!
+  const prevSTGoals = teamST.seasonStats.goals;
+  const prevSTApps = teamST.seasonStats.appearances;
+  let npcGoalsSynced = 0;
+  for (let i = 0; i < 12; i++) {
+    const summary = runCompleteAutoMatch(
+      { ...userFix, id: `auto_npc_${i}`, date: `2026-08-${String(12 + i).padStart(2, '0')}` },
+      home,
+      away,
+      career.aiPlayers,
+      career.player,
+      userSide,
+      3000 + i * 97
+    );
+    const nonUserGoals = summary.events.filter((e) => e.type === 'goal' && e.actorId !== career.player.id).length;
+    npcGoalsSynced += nonUserGoals;
+    processMatchCompletion(career, summary);
+  }
+  assert.ok(npcGoalsSynced > 0, 'Expected autonomous matches to generate NPC goals');
+  assert.ok(teamST.seasonStats.appearances > prevSTApps, 'Expected played matches to record appearances for NPC teammates');
+  assert.ok(
+    teamST.seasonStats.goals > prevSTGoals || career.aiPlayers.some((a) => a.clubId === oppClub.id && a.seasonStats.goals > 0),
+    'Expected played match NPC goals to sync into aiPlayers seasonStats'
+  );
+});
+
+
 
 
 

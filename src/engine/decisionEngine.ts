@@ -114,7 +114,9 @@ export function generateDynamicMatchKeyMoment(
   const isBackLine = ['CB', 'LB', 'RB', 'LWB', 'RWB'].includes(pos);
   const isFullBack = ['LB', 'RB', 'LWB', 'RWB'].includes(pos);
   const isDefender = isBackLine || pos === 'CDM';
-  const isAttacker = ['ST', 'CF', 'LW', 'RW', 'CAM'].includes(pos);
+  const isPureForward = ['ST', 'CF', 'LW', 'RW'].includes(pos);
+  const isCAM = pos === 'CAM';
+  const isAttacker = isPureForward || isCAM;
   const lead = ctx.userGoalsFor - ctx.userGoalsAgainst;
   const userName = `${user.firstName} ${user.surname}`;
 
@@ -140,11 +142,19 @@ export function generateDynamicMatchKeyMoment(
     else if (r < 0.79) situationType = 'set_piece';
     else if (r < 0.91) situationType = 'attack_space';
     else situationType = 'inside_box';
-  } else if (isAttacker) {
+  } else if (isCAM) {
+    // Playmaker-hybrid distribution: prioritizes creating chances & threading passes while still joining the box
     const r = rng();
-    if (r < 0.36) situationType = 'inside_box';
-    else if (r < 0.66) situationType = 'attack_space';
-    else if (r < 0.84) situationType = 'surrounded_pressure';
+    if (r < 0.20) situationType = 'inside_box';
+    else if (r < 0.54) situationType = 'attack_space';
+    else if (r < 0.76) situationType = 'midfield_progression';
+    else if (r < 0.88) situationType = 'surrounded_pressure';
+    else situationType = 'set_piece';
+  } else if (isPureForward) {
+    const r = rng();
+    if (r < 0.38) situationType = 'inside_box';
+    else if (r < 0.68) situationType = 'attack_space';
+    else if (r < 0.85) situationType = 'surrounded_pressure';
     else situationType = 'set_piece';
   } else {
     // CM, LM, RM

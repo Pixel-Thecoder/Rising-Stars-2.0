@@ -579,7 +579,16 @@ export function generateFootballWorld(seasonStartYear: number, seed = 20260801):
           contractEndSeason: seasonStartYear + randInt(1, 4, rng),
           injuredDays: 0,
           form: randInt(58, 82, rng),
-          seasonStats: { appearances: 0, goals: 0, assists: 0, cleanSheets: 0, avgRating: 6.7 },
+          seasonStats: {
+            appearances: 0,
+            goals: 0,
+            assists: 0,
+            cleanSheets: 0,
+            avgRating: 6.7,
+            cupAppearances: 0,
+            cupGoals: 0,
+            cupAssists: 0,
+          },
           careerStats: {
             appearances: age > 18 ? (age - 18) * randInt(14, 30, rng) : randInt(0, 12, rng),
             goals: pos === 'ST' || pos === 'CF' || pos === 'LW' || pos === 'RW' ? Math.max(0, (age - 18) * randInt(4, 13, rng)) : Math.max(0, (age - 18) * randInt(0, 4, rng)),

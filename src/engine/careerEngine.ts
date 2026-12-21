@@ -44,6 +44,9 @@ import {
 import {
   advanceCupRound,
   applyMatchResultToStandings,
+  computeLeagueLeaders,
+  getAILeagueSeasonStats,
+  getUserLeagueSeasonStats,
   simulateAllWorldFixturesUpToDate,
   sortLeagueStandings,
 } from './competitionEngine';
@@ -289,6 +292,7 @@ export function createNewCareer(config: NewCareerConfig): GameState {
       youthInternational: emptyStatsBucket(),
       seniorInternational: emptyStatsBucket(),
       currentSeasonClub: emptyStatsBucket(),
+      currentSeasonCup: emptyStatsBucket(),
       currentSeasonIntl: emptyStatsBucket(),
     },
     responsibilities: {
@@ -890,6 +894,74 @@ export function processMatchCompletion(
     }
   }
 
+  // Credit NPC teammates & opponents from played club matches so Squad stats, Golden Boot, and Assist Leaders reflect user matches
+  if (!isIntl) {
+    const isLeagueMatch =
+      summary.competitionType === 'League' || summary.competitionType === 'Youth League';
+    const aiById = new Map(state.aiPlayers.map((ai) => [ai.id, ai]));
+    const clubsToCredit: { clubId: string; conceded: number }[] = [
+      { clubId: summary.homeId, conceded: summary.awayGoals },
+      { clubId: summary.awayId, conceded: summary.homeGoals },
+    ];
+    for (const { clubId, conceded } of clubsToCredit) {
+      const clubSquad = state.aiPlayers.filter((ai) => ai.clubId === clubId && ai.injuredDays === 0);
+      if (clubSquad.length === 0) continue;
+      const gk =
+        [...clubSquad].filter((a) => a.position === 'GK').sort((a, b) => b.ovr - a.ovr)[0] ||
+        clubSquad.find((a) => a.position === 'GK');
+      const userOnThisClub = clubId === p.clubId && perf && perf.minutesPlayed > 0 && perf.started;
+      const outfieldCount = (gk ? 10 : 11) - (userOnThisClub && p.primaryPosition !== 'GK' ? 1 : 0);
+      const sortedOut = clubSquad
+        .filter((a) => a.id !== gk?.id)
+        .sort((a, b) => {
+          if (isYouth) {
+            const ay = a.squadTier === 'Youth' || a.squadTier === 'Reserve' ? 1 : 0;
+            const by = b.squadTier === 'Youth' || b.squadTier === 'Reserve' ? 1 : 0;
+            if (ay !== by) return by - ay;
+          }
+          return b.ovr - a.ovr;
+        });
+      const xi = [
+        ...(gk && !(userOnThisClub && p.primaryPosition === 'GK') ? [gk] : []),
+        ...sortedOut.slice(0, Math.max(0, outfieldCount)),
+      ];
+      for (const starter of xi) {
+        starter.seasonStats.appearances += 1;
+        starter.careerStats.appearances += 1;
+        if (!isLeagueMatch) {
+          starter.seasonStats.cupAppearances = (starter.seasonStats.cupAppearances || 0) + 1;
+        }
+      }
+      if (gk && conceded === 0 && !(userOnThisClub && p.primaryPosition === 'GK')) {
+        gk.seasonStats.cleanSheets += 1;
+      }
+    }
+
+    for (const ev of summary.events || []) {
+      if (ev.type !== 'goal') continue;
+      if (ev.actorId && ev.actorId !== p.id) {
+        const scorer = aiById.get(ev.actorId);
+        if (scorer) {
+          scorer.seasonStats.goals += 1;
+          scorer.careerStats.goals += 1;
+          if (!isLeagueMatch) {
+            scorer.seasonStats.cupGoals = (scorer.seasonStats.cupGoals || 0) + 1;
+          }
+        }
+      }
+      if (ev.assistId && ev.assistId !== p.id) {
+        const assister = aiById.get(ev.assistId);
+        if (assister) {
+          assister.seasonStats.assists += 1;
+          assister.careerStats.assists += 1;
+          if (!isLeagueMatch) {
+            assister.seasonStats.cupAssists = (assister.seasonStats.cupAssists || 0) + 1;
+          }
+        }
+      }
+    }
+  }
+
   state.recentMatches.unshift(summary);
   if (state.recentMatches.length > 25) state.recentMatches.pop();
 
@@ -970,6 +1042,16 @@ export function processMatchCompletion(
         }
       }
       addBucket(p.stats.currentSeasonClub);
+      if (
+        summary.competitionType === 'Domestic Cup' ||
+        summary.competitionType === 'Continental' ||
+        summary.competitionType === 'Friendly'
+      ) {
+        if (!p.stats.currentSeasonCup) {
+          p.stats.currentSeasonCup = emptyStatsBucket();
+        }
+        addBucket(p.stats.currentSeasonCup);
+      }
     }
 
     // Physical & psychological impact
@@ -1113,11 +1195,16 @@ export function computeSeasonalAwards(
   aiPlayers: AIPlayer[]
 ): AwardRecord[] {
   const sClub = p.stats.currentSeasonClub;
+  const userLgStats = getUserLeagueSeasonStats(p);
   const avgRat = sClub.appearances > 0 ? Number((sClub.ratingSum / sClub.appearances).toFixed(2)) : 0;
 
-  const topScorer = [...aiPlayers].sort((a, b) => {
-    if (b.seasonStats.goals !== a.seasonStats.goals) return b.seasonStats.goals - a.seasonStats.goals;
-    return a.seasonStats.appearances - b.seasonStats.appearances;
+  const seniorAiPool = aiPlayers.filter((a) => a.squadTier !== 'Youth');
+  const goldenShoePool = seniorAiPool.length > 0 ? seniorAiPool : aiPlayers;
+  const topScorer = [...goldenShoePool].sort((a, b) => {
+    const aLg = getAILeagueSeasonStats(a);
+    const bLg = getAILeagueSeasonStats(b);
+    if (bLg.goals !== aLg.goals) return bLg.goals - aLg.goals;
+    return aLg.appearances - bLg.appearances;
   })[0];
 
   const ballonScore = (ovr: number, g: number, a: number) => ovr * 2 + g * 1.4 + a;
@@ -1137,12 +1224,13 @@ export function computeSeasonalAwards(
   const userWinsGoldenBoy = p.age <= 21 && p.ovr >= (bestYouth?.ovr || 78);
   const bestYouthClubName = clubs.find((c) => c.id === bestYouth?.clubId)?.name || 'Top Academy';
 
-  const topAiGoals = topScorer?.seasonStats.goals ?? 0;
+  const topAiLgStats = topScorer ? getAILeagueSeasonStats(topScorer) : { goals: 0, appearances: Number.MAX_SAFE_INTEGER };
+  const topAiGoals = topAiLgStats.goals;
   const userWinsGoldenShoe =
     p.squadTier === 'First Team' &&
-    sClub.goals > 0 &&
-    (sClub.goals > topAiGoals ||
-      (sClub.goals === topAiGoals && sClub.appearances <= (topScorer?.seasonStats.appearances ?? Number.MAX_SAFE_INTEGER)));
+    userLgStats.goals > 0 &&
+    (userLgStats.goals > topAiGoals ||
+      (userLgStats.goals === topAiGoals && userLgStats.appearances <= topAiLgStats.appearances));
 
   return [
     {
@@ -1174,7 +1262,7 @@ export function computeSeasonalAwards(
         ? userClub.name
         : clubs.find((c) => c.id === topScorer?.clubId)?.name || 'League Leader',
       isUser: userWinsGoldenShoe,
-      statsLine: `${userWinsGoldenShoe ? sClub.goals : topAiGoals} goals`,
+      statsLine: `${userWinsGoldenShoe ? userLgStats.goals : topAiGoals} league goals`,
     },
   ];
 }
@@ -1194,6 +1282,7 @@ export function awardTrophyToUser(
   );
   if (exists) return null;
 
+  const isAward = record.competitionType === 'Award';
   const full: TrophyRecord = {
     ...record,
     id: `tr_${record.season}_${record.competitionType}_${state.trophies.length + 1}`,
@@ -1207,12 +1296,17 @@ export function awardTrophyToUser(
     p.teamTrust = Math.min(100, p.teamTrust + 8);
     p.reputation.local = Math.min(100, p.reputation.local + 8);
     p.reputation.national = Math.min(100, p.reputation.national + 10);
-    if (record.competitionType === 'Continental' || record.competitionType === 'World Cup' || record.competitionType === 'International') {
+    if (
+      isAward ||
+      record.competitionType === 'Continental' ||
+      record.competitionType === 'World Cup' ||
+      record.competitionType === 'International'
+    ) {
       p.reputation.international = Math.min(100, p.reputation.international + 12);
     }
   }
 
-  if (Array.isArray(state.achievementsUnlocked)) {
+  if (!isAward && Array.isArray(state.achievementsUnlocked)) {
     if (!state.achievementsUnlocked.includes('First Career Trophy')) {
       state.achievementsUnlocked.push('First Career Trophy');
     }
@@ -1221,7 +1315,7 @@ export function awardTrophyToUser(
     }
   }
 
-  if (Array.isArray(state.objectives)) {
+  if (!isAward && Array.isArray(state.objectives)) {
     for (const obj of state.objectives) {
       if (!obj.completed && obj.metric === 'trophies') {
         obj.progress += 1;
@@ -1238,9 +1332,11 @@ export function awardTrophyToUser(
         id: `tl_tr_${Date.now()}_${state.trophies.length}`,
         date: record.date,
         season: record.season,
-        type: 'Trophy',
+        type: isAward ? 'Award' : 'Trophy',
         title: `Won ${record.name}`,
-        description: `${record.clubOrNation} lifted the ${record.name} (${record.seasonLabel}).`,
+        description: isAward
+          ? `${p.firstName} ${p.surname} claimed the ${record.name} (${record.seasonLabel}) with ${record.clubOrNation}.`
+          : `${record.clubOrNation} lifted the ${record.name} (${record.seasonLabel}).`,
       });
     }
 
@@ -1249,14 +1345,20 @@ export function awardTrophyToUser(
         id: `news_tr_${Date.now()}_${state.trophies.length}`,
         date: record.date,
         category: record.competitionType === 'World Cup' ? 'World Cup' : record.competitionType === 'International' ? 'International' : 'Club',
-        headline: `CHAMPIONS! ${record.clubOrNation} win the ${record.name}`,
-        body: `${p.firstName} ${p.surname} celebrates lifting the ${record.name} (${record.seasonLabel}) as the trophy enters the career cabinet.`,
+        headline: isAward
+          ? `GOLDEN BOOT! ${p.firstName} ${p.surname} wins ${record.name}`
+          : `CHAMPIONS! ${record.clubOrNation} win the ${record.name}`,
+        body: isAward
+          ? `${p.firstName} ${p.surname} finished top of the scoring charts to claim the ${record.name} (${record.seasonLabel}).`
+          : `${p.firstName} ${p.surname} celebrates lifting the ${record.name} (${record.seasonLabel}) as the trophy enters the career cabinet.`,
         isUserRelated: true,
       });
     }
   }
 
-  return `CHAMPIONS! Won the ${record.name} (${record.seasonLabel}) — Trophy added to your cabinet!`;
+  return isAward
+    ? `GOLDEN BOOT! Won the ${record.name} (${record.seasonLabel}) — Added to your cabinet!`
+    : `CHAMPIONS! Won the ${record.name} (${record.seasonLabel}) — Trophy added to your cabinet!`;
 }
 
 export function checkAndAwardCompletedLeagueTrophies(
@@ -1315,6 +1417,36 @@ export function checkAndAwardCompletedLeagueTrophies(
       );
       if (msg) msgs.push(msg);
     }
+
+    const userPlaysInLeague =
+      (!isYouthTier && !lg.isYouth && lg.id === userClub.leagueId) ||
+      (isYouthTier && youthLeague?.id === lg.id) ||
+      (isYouthTier && !youthLeague && !lg.isYouth && lg.id === userClub.leagueId);
+    if (userPlaysInLeague) {
+      const leaders = computeLeagueLeaders(lg, clubsById, state.aiPlayers, p, {
+        userYouthLeagueId: youthLeague?.id,
+        userYouthClubId: youthClubId,
+        limit: 1,
+      });
+      if (leaders.userScorerRank === 1 && (leaders.userScorerEntry?.value || 0) > 0) {
+        const displayTeam =
+          isYouthTier && youthLeague?.id === lg.id ? `${userClub.name} ${p.squadTier}` : userClub.name;
+        const gbMsg = awardTrophyToUser(
+          state,
+          {
+            name: `${lg.name} Golden Boot`,
+            competitionType: 'Award',
+            season: state.season,
+            seasonLabel,
+            date: state.currentDate,
+            clubOrNation: displayTeam,
+            wonByUser: true,
+          },
+          options
+        );
+        if (gbMsg) msgs.push(gbMsg);
+      }
+    }
   }
 
   return msgs;
@@ -1322,6 +1454,14 @@ export function checkAndAwardCompletedLeagueTrophies(
 
 function inferTrophyType(name: string): TrophyRecord['competitionType'] {
   const lower = name.toLowerCase();
+  if (
+    lower.includes('golden boot') ||
+    lower.includes('golden shoe') ||
+    lower.includes('golden boy') ||
+    lower.includes("ballon d'or")
+  ) {
+    return 'Award';
+  }
   if (lower.includes('world cup')) return 'World Cup';
   if (/\bu1[5789]\b/.test(lower) || lower.includes('youth')) return 'Youth League';
   if (
@@ -1361,16 +1501,128 @@ function inferTrophyType(name: string): TrophyRecord['competitionType'] {
 }
 
 /**
- * Scans an existing/loaded career state for trophies already won (completed
- * leagues, youth leagues, cups, World Cup, international tournaments, past
- * seasonHistory, Trophy timeline entries, and club honors) and backfills any
- * missing records into `state.trophies` without duplicating or re-boosting stats.
- * Returns the names of newly added trophies.
+ * Reconstructs separate cup/UEFA stat counters on legacy saves that did not
+ * previously store `currentSeasonCup` or AI `cupGoals`, so UEFA Champions
+ * League, Europa League, Conference League, and domestic cup goals are excluded
+ * from Golden Boot and Golden Shoe leaderboards.
+ */
+export function reconcileCupGoalsInState(state: GameState): boolean {
+  let changed = false;
+  const p = state.player;
+  const currentSeason = state.season || 2026;
+  const seasonStart = `${currentSeason}-07-01`;
+
+  if (p.stats.currentSeasonCup === undefined) {
+    const cupBucket = emptyStatsBucket();
+    let recentApps = 0;
+    let recentGoals = 0;
+    let recentAssists = 0;
+    for (const m of state.recentMatches || []) {
+      const isCupOrFriendly =
+        m.competitionType === 'Domestic Cup' ||
+        m.competitionType === 'Continental' ||
+        m.competitionType === 'Friendly';
+      if (isCupOrFriendly && m.date >= seasonStart && m.userPerformance && m.userPerformance.minutesPlayed > 0) {
+        recentApps += 1;
+        recentGoals += m.userPerformance.goals;
+        recentAssists += m.userPerformance.assists;
+      }
+    }
+
+    let recordedLeagueApps = 0;
+    let recordedLeagueGoals = 0;
+    let recordedLeagueAssists = 0;
+    for (const lg of state.leagues || []) {
+      for (const fix of lg.fixtures || []) {
+        if (fix.played && fix.result?.userPerformance && fix.result.userPerformance.minutesPlayed > 0) {
+          recordedLeagueApps += 1;
+          recordedLeagueGoals += fix.result.userPerformance.goals;
+          recordedLeagueAssists += fix.result.userPerformance.assists;
+        }
+      }
+    }
+
+    const totalClub = p.stats.currentSeasonClub;
+    const inferredCupApps =
+      recordedLeagueApps > 0 ? Math.max(recentApps, totalClub.appearances - recordedLeagueApps) : recentApps;
+    const inferredCupGoals =
+      recordedLeagueApps > 0 ? Math.max(recentGoals, totalClub.goals - recordedLeagueGoals) : recentGoals;
+    const inferredCupAssists =
+      recordedLeagueApps > 0 ? Math.max(recentAssists, totalClub.assists - recordedLeagueAssists) : recentAssists;
+
+    cupBucket.appearances = Math.min(totalClub.appearances, Math.max(0, inferredCupApps));
+    cupBucket.goals = Math.min(totalClub.goals, Math.max(0, inferredCupGoals));
+    cupBucket.assists = Math.min(totalClub.assists, Math.max(0, inferredCupAssists));
+    p.stats.currentSeasonCup = cupBucket;
+    changed = true;
+  }
+
+  const unmigratedAI = (state.aiPlayers || []).filter((ai) => ai.seasonStats.cupGoals === undefined);
+  if (unmigratedAI.length > 0) {
+    const clubLeagueGf = new Map<string, number>();
+    for (const lg of state.leagues || []) {
+      for (const row of lg.standings || []) {
+        clubLeagueGf.set(row.clubId, row.gf);
+      }
+    }
+    const isYouthTier = p.squadTier !== 'First Team' && p.squadTier !== 'Reserve';
+    const userLeagueGoals = Math.max(
+      0,
+      p.stats.currentSeasonClub.goals - (p.stats.currentSeasonCup?.goals || 0)
+    );
+    const byClub = new Map<string, AIPlayer[]>();
+    for (const ai of unmigratedAI) {
+      const list = byClub.get(ai.clubId);
+      if (list) list.push(ai);
+      else byClub.set(ai.clubId, [ai]);
+    }
+    for (const [clubId, squad] of byClub.entries()) {
+      const standingGf = clubLeagueGf.get(clubId);
+      const totalAiGoals = squad.reduce((sum, a) => sum + a.seasonStats.goals, 0);
+      const maxAiLeagueGf =
+        standingGf !== undefined
+          ? Math.max(0, standingGf - (clubId === p.clubId && !isYouthTier ? userLeagueGoals : 0))
+          : totalAiGoals;
+      if (standingGf !== undefined && totalAiGoals > maxAiLeagueGf && totalAiGoals > 0) {
+        const ratio = maxAiLeagueGf / totalAiGoals;
+        for (const ai of squad) {
+          const estLeagueGoals = Math.round(ai.seasonStats.goals * ratio);
+          ai.seasonStats.cupGoals = Math.max(0, ai.seasonStats.goals - estLeagueGoals);
+          ai.seasonStats.cupAssists = Math.max(0, ai.seasonStats.assists - Math.round(ai.seasonStats.assists * ratio));
+          ai.seasonStats.cupAppearances = Math.max(
+            0,
+            ai.seasonStats.appearances - Math.round(ai.seasonStats.appearances * ratio)
+          );
+        }
+      } else {
+        for (const ai of squad) {
+          ai.seasonStats.cupGoals = 0;
+          ai.seasonStats.cupAssists = 0;
+          ai.seasonStats.cupAppearances = 0;
+        }
+      }
+    }
+    changed = true;
+  }
+
+  return changed;
+}
+
+/**
+ * Scans an existing/loaded career state for trophies & Golden Boots already won
+ * (completed leagues, cups, World Cup, international tournaments, past seasonHistory,
+ * awardsHistory, timeline entries, news, and club honors) and backfills any missing
+ * records into `state.trophies` without duplicating or re-boosting stats.
+ * Returns the names of newly added trophies / Golden Boots.
  */
 export function reconcileTrophiesFromState(state: GameState): string[] {
   if (!Array.isArray(state.trophies)) state.trophies = [];
+  reconcileCupGoalsInState(state);
+
   const added: string[] = [];
   const p = state.player;
+  const fullName = `${p.firstName} ${p.surname}`.trim();
+  const fullNameLower = fullName.toLowerCase();
   const userClub = state.clubs.find((c) => c.id === p.clubId);
   const userCountry = (state.countries || []).find((c) => c.name === p.nationality);
   const currentSeason = state.season || 2026;
@@ -1391,7 +1643,7 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
     }
   };
 
-  // 1. Completed senior & youth leagues in the current campaign
+  // 1. Completed senior & youth leagues (titles + Golden Boot) in the current campaign
   const beforeLeague = state.trophies.length;
   checkAndAwardCompletedLeagueTrophies(state, false, { silent: true });
   if (state.trophies.length > beforeLeague) {
@@ -1417,24 +1669,57 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
     }
   }
 
-  // 3. Completed World Cup won by user's nation
-  if (
-    userCountry &&
-    state.worldCup &&
-    state.worldCup.phase === 'Completed' &&
-    (state.worldCup.championId === userCountry.id || state.worldCup.championName === userCountry.name)
-  ) {
-    const wcName = `FIFA World Cup ${state.worldCup.year}`;
-    if (!hasNameSeason(wcName, state.worldCup.year)) {
-      addSilent({
-        name: wcName,
-        competitionType: 'World Cup',
-        season: state.worldCup.year,
-        seasonLabel: String(state.worldCup.year),
-        date: state.currentDate,
-        clubOrNation: userCountry.name,
-        wonByUser: true,
-      });
+  // 3. Completed World Cup won by user's nation & World Cup Golden Boot
+  if (userCountry && state.worldCup && state.worldCup.phase === 'Completed') {
+    if (state.worldCup.championId === userCountry.id || state.worldCup.championName === userCountry.name) {
+      const wcName = `FIFA World Cup ${state.worldCup.year}`;
+      if (!hasNameSeason(wcName, state.worldCup.year)) {
+        addSilent({
+          name: wcName,
+          competitionType: 'World Cup',
+          season: state.worldCup.year,
+          seasonLabel: String(state.worldCup.year),
+          date: state.currentDate,
+          clubOrNation: userCountry.name,
+          wonByUser: true,
+        });
+      }
+    }
+    if (
+      fullNameLower &&
+      state.worldCup.awards?.goldenBoot &&
+      state.worldCup.awards.goldenBoot.toLowerCase().includes(fullNameLower)
+    ) {
+      const wcBootName = `FIFA World Cup ${state.worldCup.year} Golden Boot`;
+      if (!hasNameSeason(wcBootName, state.worldCup.year)) {
+        addSilent({
+          name: wcBootName,
+          competitionType: 'Award',
+          season: state.worldCup.year,
+          seasonLabel: String(state.worldCup.year),
+          date: state.currentDate,
+          clubOrNation: userCountry.name,
+          wonByUser: true,
+        });
+      }
+    }
+  }
+  if (fullNameLower && Array.isArray(state.worldCupHistory)) {
+    for (const wh of state.worldCupHistory) {
+      if (wh.goldenBoot && wh.goldenBoot.toLowerCase().includes(fullNameLower)) {
+        const wcBootName = `FIFA World Cup ${wh.year} Golden Boot`;
+        if (!hasNameSeason(wcBootName, wh.year)) {
+          addSilent({
+            name: wcBootName,
+            competitionType: 'Award',
+            season: wh.year,
+            seasonLabel: String(wh.year),
+            date: `${wh.year}-07-19`,
+            clubOrNation: userCountry?.name || p.nationality,
+            wonByUser: true,
+          });
+        }
+      }
     }
   }
 
@@ -1459,6 +1744,32 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
     }
   }
 
+  // 4b. Seasonal Golden Shoe / Golden Boot awards already won by the user in awardsHistory
+  if (Array.isArray(state.awardsHistory)) {
+    for (const aw of state.awardsHistory) {
+      const matchesUser =
+        aw.isUser ||
+        aw.winnerId === p.id ||
+        (fullNameLower && aw.winnerName && aw.winnerName.trim().toLowerCase() === fullNameLower);
+      if (!matchesUser) continue;
+      if (/golden\s*(shoe|boot)/i.test(aw.awardName)) {
+        const mappedName =
+          aw.awardName.trim().toLowerCase() === 'golden shoe' ? 'European Golden Shoe' : aw.awardName.trim();
+        if (!hasNameSeason(mappedName, aw.season) && !hasNameSeason(aw.awardName, aw.season)) {
+          addSilent({
+            name: mappedName,
+            competitionType: 'Award',
+            season: aw.season,
+            seasonLabel: `${aw.season}/${aw.season + 1}`,
+            date: `${aw.season + 1}-06-15`,
+            clubOrNation: aw.clubOrNation || userClub?.name || 'Your Club',
+            wonByUser: true,
+          });
+        }
+      }
+    }
+  }
+
   // 5. Previously completed seasonHistory snapshots
   if (Array.isArray(state.seasonHistory)) {
     for (const sh of state.seasonHistory) {
@@ -1479,13 +1790,14 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
     }
   }
 
-  // 6. Existing Trophy timeline entries
+  // 6. Existing Trophy & Golden Boot Award timeline entries
   if (Array.isArray(state.timeline)) {
     for (const entry of state.timeline) {
-      if (entry.type !== 'Trophy') continue;
+      const isGoldenAwardEntry = entry.type === 'Award' && /golden\s*(boot|shoe)/i.test(entry.title);
+      if (entry.type !== 'Trophy' && !isGoldenAwardEntry) continue;
       const cleanName = entry.title.replace(/^Won\s+/i, '').trim();
       if (!cleanName || hasNameSeason(cleanName, entry.season)) continue;
-      const cType = inferTrophyType(cleanName);
+      const cType = isGoldenAwardEntry ? 'Award' : inferTrophyType(cleanName);
       addSilent({
         name: cleanName,
         competitionType: cType,
@@ -1583,7 +1895,7 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
     }
   }
 
-  // 8. Mirror any reconciled trophies for completed seasons into seasonHistory[i].trophies
+  // 8. Mirror any reconciled trophies & Golden Boots for completed seasons into seasonHistory[i].trophies
   if (Array.isArray(state.seasonHistory)) {
     for (const sh of state.seasonHistory) {
       if (!Array.isArray(sh.trophies)) sh.trophies = [];
@@ -1604,11 +1916,28 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
   const userClub = state.clubs.find((c) => c.id === p.clubId)!;
   const userLeague = state.leagues.find((l) => l.id === userClub.leagueId);
 
-  // Award league champions BEFORE resetting league tables for the new campaign
+  // Award league champions & Golden Boots BEFORE resetting league tables for the new campaign
   const leagueTrophyMsgs = checkAndAwardCompletedLeagueTrophies(state, true);
   msgs.push(...leagueTrophyMsgs);
 
-  // Collect all trophies earned during the completed season for seasonHistory
+  // Compute Seasonal Individual Awards (Ballon d'Or, Golden Boy, European Golden Shoe) BEFORE resetting stats
+  const awards = computeSeasonalAwards(state.season, p, userClub, state.clubs, state.aiPlayers);
+  state.awardsHistory.unshift(...awards);
+  const goldenShoe = awards.find((a) => a.awardName === 'Golden Shoe');
+  if (goldenShoe?.isUser) {
+    const shoeMsg = awardTrophyToUser(state, {
+      name: 'European Golden Shoe',
+      competitionType: 'Award',
+      season: state.season,
+      seasonLabel: `${state.season}/${state.season + 1}`,
+      date: state.currentDate,
+      clubOrNation: userClub.name,
+      wonByUser: true,
+    });
+    if (shoeMsg) msgs.push(shoeMsg);
+  }
+
+  // Collect all trophies & Golden Boots earned during the completed season for seasonHistory
   const seasonTrophies = (state.trophies || [])
     .filter((t) => t.season === state.season)
     .map((t) => t.name);
@@ -1628,10 +1957,6 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
     trophies: seasonTrophies,
   });
 
-  // Compute Seasonal Individual Awards (Ballon d'Or, Golden Boy, European Golden Shoe)
-  const awards = computeSeasonalAwards(state.season, p, userClub, state.clubs, state.aiPlayers);
-  state.awardsHistory.unshift(...awards);
-
   // Age user & AI world, evolve AI clubs & new youth intake
   const agingNotes = applySeasonalAgingAndDevelopment(p, rng);
   msgs.push(...agingNotes);
@@ -1647,7 +1972,16 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
   const retainedAI: typeof state.aiPlayers = [];
   for (const ai of state.aiPlayers) {
     ai.age += 1;
-    ai.seasonStats = { appearances: 0, goals: 0, assists: 0, cleanSheets: 0, avgRating: 6.7 };
+    ai.seasonStats = {
+      appearances: 0,
+      goals: 0,
+      assists: 0,
+      cleanSheets: 0,
+      avgRating: 6.7,
+      cupAppearances: 0,
+      cupGoals: 0,
+      cupAssists: 0,
+    };
     if (ai.age <= 23 && ai.ovr < ai.potential) {
       ai.ovr = Math.min(ai.potential, ai.ovr + randInt(1, 3, rng));
     } else if (ai.age >= 31) {
@@ -1701,6 +2035,7 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
 
   // Reset user seasonal counters & generate next season fixtures
   p.stats.currentSeasonClub = emptyStatsBucket();
+  p.stats.currentSeasonCup = emptyStatsBucket();
   p.stats.currentSeasonIntl = emptyStatsBucket();
   p.contract.yearsRemaining = Math.max(0, p.contract.yearsRemaining - 1);
   if (p.contract.isLoan && p.contract.parentClubId && p.contract.loanEndSeason && state.season >= p.contract.loanEndSeason) {

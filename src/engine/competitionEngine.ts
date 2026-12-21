@@ -19,6 +19,32 @@ export interface LeagueLeaderEntry {
   isUser: boolean;
 }
 
+export function getAILeagueSeasonStats(ai: AIPlayer): {
+  appearances: number;
+  goals: number;
+  assists: number;
+} {
+  return {
+    appearances: Math.max(0, ai.seasonStats.appearances - (ai.seasonStats.cupAppearances || 0)),
+    goals: Math.max(0, ai.seasonStats.goals - (ai.seasonStats.cupGoals || 0)),
+    assists: Math.max(0, ai.seasonStats.assists - (ai.seasonStats.cupAssists || 0)),
+  };
+}
+
+export function getUserLeagueSeasonStats(userPlayer: UserPlayer): {
+  appearances: number;
+  goals: number;
+  assists: number;
+} {
+  const club = userPlayer.stats.currentSeasonClub;
+  const cup = userPlayer.stats.currentSeasonCup;
+  return {
+    appearances: Math.max(0, club.appearances - (cup?.appearances || 0)),
+    goals: Math.max(0, club.goals - (cup?.goals || 0)),
+    assists: Math.max(0, club.assists - (cup?.assists || 0)),
+  };
+}
+
 export function computeLeagueLeaders(
   league: League,
   clubsById: Map<string, Club>,
@@ -40,25 +66,31 @@ export function computeLeagueLeaders(
   const limit = options?.limit ?? 10;
   const leaguePlayers = aiPlayers.filter((p) => clubsById.get(p.clubId)?.leagueId === league.id);
 
-  const scorerEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => ({
-    id: p.id,
-    name: p.name,
-    clubId: p.clubId,
-    clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
-    value: p.seasonStats.goals,
-    appearances: p.seasonStats.appearances,
-    isUser: false,
-  }));
+  const scorerEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => {
+    const lgStats = getAILeagueSeasonStats(p);
+    return {
+      id: p.id,
+      name: p.name,
+      clubId: p.clubId,
+      clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
+      value: lgStats.goals,
+      appearances: lgStats.appearances,
+      isUser: false,
+    };
+  });
 
-  const assistEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => ({
-    id: p.id,
-    name: p.name,
-    clubId: p.clubId,
-    clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
-    value: p.seasonStats.assists,
-    appearances: p.seasonStats.appearances,
-    isUser: false,
-  }));
+  const assistEntries: LeagueLeaderEntry[] = leaguePlayers.map((p) => {
+    const lgStats = getAILeagueSeasonStats(p);
+    return {
+      id: p.id,
+      name: p.name,
+      clubId: p.clubId,
+      clubShortName: clubsById.get(p.clubId)?.shortName || 'CLB',
+      value: lgStats.assists,
+      appearances: lgStats.appearances,
+      isUser: false,
+    };
+  });
 
   let userScorerEntry: LeagueLeaderEntry | null = null;
   let userAssistEntry: LeagueLeaderEntry | null = null;
@@ -73,7 +105,7 @@ export function computeLeagueLeaders(
         : Boolean(userClub && !league.isYouth && userClub.leagueId === league.id);
 
     if (userMatchesThisLeague) {
-      const stats = userPlayer.stats.currentSeasonClub;
+      const stats = getUserLeagueSeasonStats(userPlayer);
       const clubShort =
         isYouthTier && hasYouthLeague
           ? `${userClub?.shortName || 'CLB'} ${userPlayer.squadTier}`
@@ -206,36 +238,137 @@ export function simulateBackgroundFixture(
   const homeGoals = sampleGoals(homeExpected);
   const awayGoals = sampleGoals(awayExpected);
 
-  // Attribute goals, assists, appearances, clean sheets to real AI squad players
+  const isLeagueFixture =
+    fixture.competitionType === 'League' || fixture.competitionType === 'Youth League';
+
+  const pickWeightedAI = (pool: AIPlayer[], getWeight: (p: AIPlayer) => number): AIPlayer => {
+    let total = 0;
+    const weights = pool.map((p) => {
+      const w = Math.max(0.01, getWeight(p));
+      total += w;
+      return w;
+    });
+    let roll = rng() * total;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) return pool[i];
+    }
+    return pool[pool.length - 1];
+  };
+
+  const getAIScorerWeight = (ai: AIPlayer, preferDefenders: boolean): number => {
+    const formBoost = 1 + (ai.form - 60) * 0.008;
+    const skillFactor = Math.pow(Math.max(1, ai.ovr - 40) / 24, preferDefenders ? 1.6 : 2.15);
+    if (preferDefenders) {
+      const defW: Record<string, number> = {
+        CB: 2.3,
+        LB: 1.9,
+        RB: 1.9,
+        LWB: 2.0,
+        RWB: 2.0,
+        CDM: 1.5,
+        CM: 1.2,
+      };
+      return (defW[ai.position] ?? 0.3) * skillFactor * formBoost;
+    }
+    const attW: Record<string, number> = {
+      ST: 4.8,
+      CF: 3.8,
+      LW: 2.7,
+      RW: 2.7,
+      CAM: 1.65,
+      LM: 1.25,
+      RM: 1.25,
+      CM: 0.75,
+      CDM: 0.35,
+      LB: 0.35,
+      RB: 0.35,
+      LWB: 0.55,
+      RWB: 0.55,
+      CB: 0.25,
+      GK: 0.01,
+    };
+    return (attW[ai.position] ?? 0.6) * skillFactor * formBoost;
+  };
+
+  const getAIAssisterWeight = (ai: AIPlayer): number => {
+    const formBoost = 1 + (ai.form - 60) * 0.008;
+    const skillFactor = Math.pow(Math.max(1, ai.ovr - 40) / 24, 2.0);
+    const creW: Record<string, number> = {
+      CAM: 4.2,
+      LW: 2.8,
+      RW: 2.8,
+      CM: 2.7,
+      LM: 2.3,
+      RM: 2.3,
+      LWB: 1.7,
+      RWB: 1.7,
+      CF: 1.5,
+      LB: 1.35,
+      RB: 1.35,
+      CDM: 1.0,
+      ST: 0.85,
+      CB: 0.25,
+      GK: 0.02,
+    };
+    return (creW[ai.position] ?? 0.8) * skillFactor * formBoost;
+  };
+
+  // Attribute goals, assists, appearances, clean sheets to strongest starting XI AI squad players
   const creditSquad = (clubId: string, goalsScored: number, goalsConceded: number) => {
     const squad = aiPlayersByClub.get(clubId) || [];
     if (squad.length === 0) return;
-    const attackers = squad.filter((p) => ['ST', 'CF', 'LW', 'RW', 'CAM'].includes(p.position));
-    const creators = squad.filter((p) => ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'CDM'].includes(p.position));
-    const gk = squad.find((p) => p.position === 'GK');
 
-    for (let i = 0; i < Math.min(11, squad.length); i++) {
-      squad[i].seasonStats.appearances += 1;
-      squad[i].careerStats.appearances += 1;
+    const available = squad.filter((p) => p.injuredDays === 0);
+    const pool = available.length >= 11 ? available : squad;
+    const gk =
+      [...pool].filter((p) => p.position === 'GK').sort((a, b) => b.ovr - a.ovr)[0] ||
+      squad.find((p) => p.position === 'GK');
+    const outfieldPool = pool.filter((p) => p.position !== 'GK');
+    const outfieldSorted = (
+      outfieldPool.length >= (gk ? 10 : 11)
+        ? outfieldPool
+        : pool.filter((p) => p.id !== gk?.id)
+    ).sort((a, b) => b.ovr - a.ovr);
+    const matchXI: AIPlayer[] = [
+      ...(gk ? [gk] : []),
+      ...outfieldSorted.slice(0, gk ? 10 : 11),
+    ];
+
+    for (const starter of matchXI) {
+      starter.seasonStats.appearances += 1;
+      starter.careerStats.appearances += 1;
+      if (!isLeagueFixture) {
+        starter.seasonStats.cupAppearances = (starter.seasonStats.cupAppearances || 0) + 1;
+      }
     }
     if (gk && goalsConceded === 0) {
       gk.seasonStats.cleanSheets += 1;
     }
-    const outfield = squad.filter((p) => p.position !== 'GK');
+
+    const outfieldXI = matchXI.filter((p) => p.position !== 'GK');
+    const activeOutfield = outfieldXI.length > 0 ? outfieldXI : matchXI;
     for (let g = 0; g < goalsScored; g++) {
-      const defScorerRoll = rng() < 0.16 && outfield.length > 0;
-      const scorer = defScorerRoll
-        ? pick(outfield, rng)
-        : attackers.length > 0
-          ? pick(attackers, rng)
-          : pick(squad, rng);
+      const preferDefenders = rng() < 0.14;
+      const scorer = pickWeightedAI(activeOutfield, (p) => getAIScorerWeight(p, preferDefenders));
       scorer.seasonStats.goals += 1;
       scorer.careerStats.goals += 1;
-      if (rng() < 0.76) {
-        const assisterPool = creators.filter((p) => p.id !== scorer.id);
-        const assister = assisterPool.length > 0 ? pick(assisterPool, rng) : pick(squad, rng);
-        assister.seasonStats.assists += 1;
-        assister.careerStats.assists += 1;
+      if (!isLeagueFixture) {
+        scorer.seasonStats.cupGoals = (scorer.seasonStats.cupGoals || 0) + 1;
+      }
+      if (rng() < 0.82) {
+        const assisterPool = activeOutfield.filter((p) => p.id !== scorer.id);
+        const assister =
+          assisterPool.length > 0
+            ? pickWeightedAI(assisterPool, getAIAssisterWeight)
+            : scorer;
+        if (assister.id !== scorer.id) {
+          assister.seasonStats.assists += 1;
+          assister.careerStats.assists += 1;
+          if (!isLeagueFixture) {
+            assister.seasonStats.cupAssists = (assister.seasonStats.cupAssists || 0) + 1;
+          }
+        }
       }
     }
   };

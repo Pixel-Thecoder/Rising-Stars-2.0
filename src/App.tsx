@@ -1007,6 +1007,23 @@ export function App() {
                 wonByUser: true,
               });
             }
+            const userFullName = `${copy.player.firstName} ${copy.player.surname}`.trim().toLowerCase();
+            if (
+              copy.worldCup.phase === 'Completed' &&
+              copy.worldCup.awards?.goldenBoot &&
+              copy.worldCup.awards.goldenBoot.toLowerCase().includes(userFullName)
+            ) {
+              const wcBootMsg = awardTrophyToUser(copy, {
+                name: `FIFA World Cup ${copy.worldCup.year} Golden Boot`,
+                competitionType: 'Award',
+                season: copy.worldCup.year,
+                seasonLabel: String(copy.worldCup.year),
+                date: copy.currentDate,
+                clubOrNation: userCountry?.name || copy.player.nationality,
+                wonByUser: true,
+              });
+              if (wcBootMsg && !trophyMsg) trophyMsg = wcBootMsg;
+            }
             setGameState(copy);
             pushToasts([
               trophyMsg ||
@@ -1078,8 +1095,8 @@ export function App() {
             void persistIfAutosave(copy, true);
             pushToasts([
               added.length > 0
-                ? `Synced ${added.length} missing ${added.length === 1 ? 'trophy' : 'trophies'}: ${added.join(', ')}.`
-                : `Trophy Cabinet is up to date (${copy.trophies?.length || 0} total).`,
+                ? `Synced ${added.length} missing ${added.length === 1 ? 'honor' : 'honors'}: ${added.join(', ')}.`
+                : `Trophy & Golden Boot cabinet is up to date (${copy.trophies?.length || 0} total).`,
             ]);
           }}
         />

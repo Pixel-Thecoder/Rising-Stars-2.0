@@ -124,12 +124,21 @@ export function buildTeamLineup(
   const gk = sorted.find((p) => p.position === 'GK');
   if (gk) starters.push({ id: gk.id, name: gk.name, position: gk.position, ovr: gk.ovr, isUser: false });
 
-  for (const p of sorted) {
-    if (starters.some((s) => s.id === p.id)) continue;
+  const outfieldSorted = sorted.filter((p) => p.position !== 'GK');
+  const backupGks = sorted.filter((p) => p.position === 'GK' && p.id !== gk?.id);
+
+  for (const p of outfieldSorted) {
     if (starters.length < 11) {
       starters.push({ id: p.id, name: p.name, position: p.position, ovr: p.ovr, isUser: false });
     } else if (bench.length < 7) {
       bench.push({ id: p.id, name: p.name, position: p.position, ovr: p.ovr, isUser: false });
+    }
+  }
+  for (const bgk of backupGks) {
+    if (starters.length < 11) {
+      starters.push({ id: bgk.id, name: bgk.name, position: bgk.position, ovr: bgk.ovr, isUser: false });
+    } else if (bench.length < 7) {
+      bench.push({ id: bgk.id, name: bgk.name, position: bgk.position, ovr: bgk.ovr, isUser: false });
     }
   }
 
@@ -274,6 +283,96 @@ function pickLineupActor(lineup: LineupPlayer[], preferredPositions: Position[],
   if (matching.length > 0) return pick(matching, rng);
   const nonGk = lineup.filter((p) => p.position !== 'GK');
   return nonGk.length > 0 ? pick(nonGk, rng) : lineup[0];
+}
+
+function pickWeightedLineupActor(
+  lineup: LineupPlayer[],
+  getWeight: (p: LineupPlayer) => number,
+  rng: () => number
+): LineupPlayer {
+  const pool = lineup.length > 0 ? lineup : [];
+  if (pool.length === 0) {
+    return { id: 'syn_fallback', name: 'Teammate', position: 'ST', ovr: 68, isUser: false };
+  }
+  let total = 0;
+  const weights = pool.map((p) => {
+    const w = Math.max(0.01, getWeight(p));
+    total += w;
+    return w;
+  });
+  let roll = rng() * total;
+  for (let i = 0; i < pool.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
+function getLineupCreatorWeight(p: LineupPlayer): number {
+  if (p.position === 'GK') return 0.04;
+  const posW: Record<Position, number> = {
+    GK: 0.04,
+    CB: 0.25,
+    LB: 1.35,
+    RB: 1.35,
+    LWB: 1.7,
+    RWB: 1.7,
+    CDM: 1.0,
+    CM: 2.7,
+    CAM: 4.1,
+    LM: 2.3,
+    RM: 2.3,
+    LW: 2.6,
+    RW: 2.6,
+    CF: 1.5,
+    ST: 0.85,
+  };
+  const skillFactor = Math.pow(Math.max(1, p.ovr - 40) / 24, 1.9);
+  return (posW[p.position] ?? 1.0) * skillFactor;
+}
+
+function getLineupFinisherWeight(p: LineupPlayer, preferDefenders = false): number {
+  if (p.position === 'GK') return 0.02;
+  if (preferDefenders) {
+    const defW: Record<Position, number> = {
+      GK: 0.02,
+      CB: 2.4,
+      LB: 2.0,
+      RB: 2.0,
+      LWB: 2.1,
+      RWB: 2.1,
+      CDM: 1.6,
+      CM: 1.3,
+      CAM: 0.8,
+      LM: 0.7,
+      RM: 0.7,
+      LW: 0.4,
+      RW: 0.4,
+      CF: 0.3,
+      ST: 0.3,
+    };
+    const skillFactor = Math.pow(Math.max(1, p.ovr - 40) / 25, 1.5);
+    return (defW[p.position] ?? 1.0) * skillFactor;
+  }
+  const attW: Record<Position, number> = {
+    GK: 0.02,
+    CB: 0.22,
+    LB: 0.35,
+    RB: 0.35,
+    LWB: 0.55,
+    RWB: 0.55,
+    CDM: 0.35,
+    CM: 0.75,
+    CAM: 1.55,
+    LM: 1.25,
+    RM: 1.25,
+    LW: 2.65,
+    RW: 2.65,
+    CF: 3.6,
+    ST: 4.6,
+  };
+  const skillFactor = Math.pow(Math.max(1, p.ovr - 40) / 24, 2.05);
+  return (attW[p.position] ?? 1.0) * skillFactor;
 }
 
 function pickGoalkeeper(lineup: LineupPlayer[]): LineupPlayer {
@@ -516,9 +615,21 @@ export function resolveKeyMomentChoice(
   }
 
   const userName = `${user.firstName} ${user.surname}`;
-  const teammate = pickLineupActor(teamLineup.filter((p) => !p.isUser), ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM'], rng);
-  const oppKeeper = pickGoalkeeper(oppLineup);
   const outcomeType = inferOutcomeType(choice);
+  const nonUserMates = teamLineup.filter((p) => !p.isUser && p.position !== 'GK');
+  const teammate =
+    outcomeType === 'through_ball' || outcomeType === 'cross'
+      ? pickWeightedLineupActor(
+          nonUserMates.length > 0 ? nonUserMates : teamLineup.filter((p) => !p.isUser),
+          (p) => getLineupFinisherWeight(p, false),
+          rng
+        )
+      : pickWeightedLineupActor(
+          nonUserMates.length > 0 ? nonUserMates : teamLineup.filter((p) => !p.isUser),
+          getLineupCreatorWeight,
+          rng
+        );
+  const oppKeeper = pickGoalkeeper(oppLineup);
 
   session.userPerf.userKeyMomentsTotal += 1;
   session.recentActionIds = [...session.recentActionIds, choice.id].slice(-10);
@@ -668,7 +779,11 @@ export function resolveKeyMomentChoice(
       session.userPerf.keyPasses += 1;
       teamStats.passesCompleted += 1;
       teamStats.shots += 1;
-      if (rng() < (choice.signatureMoveId ? 0.62 : 0.54)) {
+      const npcFinishProb = Math.max(
+        0.44,
+        Math.min(0.76, 0.56 + (teammate.ovr - oppKeeper.ovr) * 0.008 + (choice.signatureMoveId ? 0.08 : 0))
+      );
+      if (rng() < npcFinishProb) {
         teamStats.shotsOnTarget += 1;
         session.userPerf.assists += 1;
         if (uTeam === 'home') session.homeGoals += 1;
@@ -684,8 +799,8 @@ export function resolveKeyMomentChoice(
           assistName: userName,
           isUserInvolved: true,
           text: choice.signatureMoveName
-            ? `GOAL! Sublime ${choice.signatureMoveName} from ${userName} splits the defense for ${teammate.name} to score!`
-            : `GOAL! Crisp ${choice.action.toLowerCase()} by ${userName} sets up ${teammate.name} for the finish!`,
+            ? `GOAL! Sublime ${choice.signatureMoveName} from ${userName} splits the defense for ${teammate.name} to finish cleanly past ${oppKeeper.name}!`
+            : `GOAL! Crisp ${choice.action.toLowerCase()} by ${userName} puts ${teammate.name} clear — lethal finish past ${oppKeeper.name}!`,
         });
       } else {
         teamStats.shotsOnTarget += 1;
@@ -853,8 +968,12 @@ export function resolveKeyMomentChoice(
         oppStats.shotsOnTarget += 1;
         if (uTeam === 'home') session.awayGoals += 1;
         else session.homeGoals += 1;
-        const oppScorer = pickLineupActor(oppLineup, ['ST', 'CF', 'LW', 'RW'], rng);
-        const oppAssister = pickLineupActor(oppLineup, ['CAM', 'CM', 'LW', 'RW'], rng);
+        const oppScorer = pickWeightedLineupActor(oppLineup, (p) => getLineupFinisherWeight(p, false), rng);
+        const oppAssister = pickWeightedLineupActor(
+          oppLineup.filter((p) => p.id !== oppScorer.id),
+          getLineupCreatorWeight,
+          rng
+        );
         session.userPerf.rating = Math.max(4.0, Number((session.userPerf.rating - 0.45).toFixed(1)));
         session.events.push({
           minute: session.minute,
@@ -927,7 +1046,7 @@ export function resolveKeyMomentChoice(
     } else {
       if (uTeam === 'home') session.awayGoals += 1;
       else session.homeGoals += 1;
-      const oppScorer = pickLineupActor(oppLineup, ['ST', 'CF', 'LW', 'RW'], rng);
+      const oppScorer = pickWeightedLineupActor(oppLineup, (p) => getLineupFinisherWeight(p, false), rng);
       session.userPerf.rating = Math.max(4.2, Number((session.userPerf.rating - 0.35).toFixed(1)));
       session.events.push({
         minute: session.minute,
@@ -1181,9 +1300,14 @@ export function advanceMatchTick(
   ) {
     const teamLineup = session.userTeamSide === 'home' ? session.homeLineup : session.awayLineup;
     const teammates = teamLineup.filter((p) => !p.isUser && p.position !== 'GK');
-    const primaryMate = pickLineupActor(teammates.length > 0 ? teammates : teamLineup, ['ST', 'CF', 'CAM', 'LW', 'RW', 'CM'], rng);
+    const teammatePool = teammates.length > 0 ? teammates : teamLineup;
+    const primaryMate = pickWeightedLineupActor(teammatePool, (p) => getLineupFinisherWeight(p, false), rng);
     const remainingMates = teammates.filter((p) => p.id !== primaryMate.id);
-    const secondaryMate = pickLineupActor(remainingMates.length > 0 ? remainingMates : teamLineup, ['RW', 'LW', 'CM', 'ST'], rng);
+    const secondaryMate = pickWeightedLineupActor(
+      remainingMates.length > 0 ? remainingMates : teammatePool,
+      getLineupCreatorWeight,
+      rng
+    );
 
     const scoreline = `${session.fixture.homeName} ${session.homeGoals} - ${session.awayGoals} ${session.fixture.awayName}`;
     session.pendingKeyMoment = generateDynamicMatchKeyMoment(
@@ -1234,9 +1358,9 @@ export function advanceMatchTick(
   const eventRoll = rng();
   if (eventRoll < 0.016 && session.minute >= 8) {
     // Penalty kick sequence
-    const fouledAttacker = pickLineupActor(safeAttLineup, ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM', 'LB', 'RB'], rng);
+    const fouledAttacker = pickWeightedLineupActor(safeAttLineup, (p) => getLineupFinisherWeight(p, false), rng);
     const offender = pickLineupActor(safeDefLineup, ['CB', 'LB', 'RB', 'CDM', 'GK'], rng);
-    const taker = pickLineupActor(safeAttLineup, ['ST', 'CF', 'CAM', 'LW', 'RW', 'CM'], rng);
+    const taker = pickWeightedLineupActor(safeAttLineup, (p) => getLineupFinisherWeight(p, false), rng);
     const keeper = pickGoalkeeper(safeDefLineup);
     defStats.fouls += 1;
     attStats.shots += 1;
@@ -1320,18 +1444,21 @@ export function advanceMatchTick(
       });
     }
   } else if (eventRoll < 0.39) {
-    const creator = pickLineupActor(safeAttLineup, ['CAM', 'CM', 'LW', 'RW', 'LM', 'RM', 'LB', 'RB', 'CB'], rng);
-    const finisherPool: Position[] =
-      rng() < 0.24
-        ? ['CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM']
-        : ['ST', 'CF', 'LW', 'RW', 'CAM', 'CM'];
-    const finisher = pickLineupActor(safeAttLineup.filter((p) => p.id !== creator.id), finisherPool, rng);
+    const creator = pickWeightedLineupActor(safeAttLineup, getLineupCreatorWeight, rng);
+    const preferDefenders = rng() < 0.19;
+    const finisherPool = safeAttLineup.filter((p) => p.id !== creator.id);
+    const finisher = pickWeightedLineupActor(
+      finisherPool.length > 0 ? finisherPool : safeAttLineup,
+      (p) => getLineupFinisherWeight(p, preferDefenders),
+      rng
+    );
     const keeper = pickGoalkeeper(safeDefLineup);
 
     attStats.shots += 1;
     const strengthEdge = Math.max(-18, Math.min(18, attStrength - defStrength));
-    const onTargetChance = Math.max(0.34, Math.min(0.56, 0.43 + strengthEdge * 0.005));
-    const goalChance = Math.max(0.14, Math.min(0.25, 0.18 + strengthEdge * 0.003));
+    const qualityEdge = (finisher.ovr * 0.65 + creator.ovr * 0.35 - keeper.ovr) * 0.002;
+    const onTargetChance = Math.max(0.34, Math.min(0.58, 0.43 + strengthEdge * 0.005 + qualityEdge * 0.8));
+    const goalChance = Math.max(0.13, Math.min(0.26, 0.175 + strengthEdge * 0.003 + qualityEdge));
     const onTargetRoll = rng();
 
     if (onTargetRoll < goalChance) {
