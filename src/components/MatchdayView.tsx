@@ -57,14 +57,22 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
   const [naturalPauseMs, setNaturalPauseMs] = useState(0);
   const [animPhase, setAnimPhase] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    setReducedMotion(mq.matches);
-    const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener?.('change', handler);
-    return () => mq.removeEventListener?.('change', handler);
+    const mqMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const mqNarrow = window.matchMedia('(max-width: 639px)');
+    setReducedMotion(mqMotion.matches);
+    setIsNarrowViewport(mqNarrow.matches);
+    const onMotion = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    const onNarrow = (e: MediaQueryListEvent) => setIsNarrowViewport(e.matches);
+    mqMotion.addEventListener?.('change', onMotion);
+    mqNarrow.addEventListener?.('change', onNarrow);
+    return () => {
+      mqMotion.removeEventListener?.('change', onMotion);
+      mqNarrow.removeEventListener?.('change', onNarrow);
+    };
   }, []);
 
   // Reset session when fixture changes
@@ -425,9 +433,28 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
     animPhase
   );
 
-  // SVG viewport constants (1040 x 420 full-width canvas; active pitch: x 30..1010, y 18..402)
-  const toSvgX = (nx: number) => 30 + (nx / 100) * 980;
-  const toSvgY = (ny: number) => 18 + (ny / 100) * 384;
+  // Responsive compact SVG viewport: desktop uses wide landscape (~203px tall at 1092px width) so Scoreboard + Pitch + Key Moment fit cleanly above the fold
+  const vbW = isNarrowViewport ? 760 : 1160;
+  const vbH = isNarrowViewport ? 340 : 216;
+  const padX = isNarrowViewport ? 16 : 26;
+  const padY = isNarrowViewport ? 12 : 11;
+  const turfW = vbW - padX * 2;
+  const turfH = vbH - padY * 2;
+  const centerX = vbW / 2;
+  const centerY = vbH / 2;
+  const boxW = isNarrowViewport ? 112 : 148;
+  const boxH = Math.round(turfH * 0.58);
+  const sixBoxW = isNarrowViewport ? 42 : 52;
+  const sixBoxH = Math.round(turfH * 0.3);
+  const goalW = isNarrowViewport ? 14 : 17;
+  const goalH = Math.round(turfH * 0.24);
+  const penSpotDist = isNarrowViewport ? 78 : 102;
+  const arcR = isNarrowViewport ? 44 : 38;
+  const centerR = isNarrowViewport ? 44 : 34;
+  const tokenScale = isNarrowViewport ? 1.18 : 1;
+
+  const toSvgX = (nx: number) => padX + (nx / 100) * turfW;
+  const toSvgY = (ny: number) => padY + (ny / 100) * turfH;
   const ballSvgX = toSvgX(pitchFrame.ball.x);
   const ballSvgY = toSvgY(pitchFrame.ball.y);
   const moveTransition = reducedMotion
@@ -439,12 +466,12 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
         : 'transform 380ms ease-out';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* Live Scoreboard & Speed / Pause Controls */}
-      <div className="bg-[#101829] border border-white/8 rounded-xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="bg-[#101829] border border-white/8 rounded-xl p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
           <span className="text-xs text-slate-400">{fixture.competitionName}</span>
-          <span className="font-mono tabular-nums text-sm font-bold text-emerald-400">
+          <span className="font-mono tabular-nums text-xs sm:text-sm font-bold text-emerald-400">
             {session.phase === 'halftime'
               ? 'HT'
               : session.phase === 'fulltime'
@@ -468,14 +495,14 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                   })()}
           </span>
           <span className="text-xs text-slate-400">
-            Your Rating:{' '}
+            Rating:{' '}
             <strong className="font-mono tabular-nums text-white">{session.userPerf.rating.toFixed(1)}</strong>
           </span>
         </div>
 
-        <div className="grid grid-cols-3 items-center gap-4 text-center py-2">
-          <div className="flex items-center justify-end gap-3">
-            <span className="text-sm sm:text-lg font-bold text-white truncate">{fixture.homeName}</span>
+        <div className="grid grid-cols-3 items-center gap-3 text-center py-0.5">
+          <div className="flex items-center justify-end gap-2.5">
+            <span className="text-sm sm:text-base font-bold text-white truncate">{fixture.homeName}</span>
             <ClubCrest
               shortName={homeClub?.shortName || 'HOM'}
               primaryColor={homeClub?.primaryColor || '#1D4ED8'}
@@ -484,37 +511,37 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
             />
           </div>
 
-          <div className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-white">
+          <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white leading-tight">
             {session.homeGoals} - {session.awayGoals}
             {session.wentToPenalties && (
-              <span className="block text-xs text-emerald-400 font-normal mt-1">
+              <span className="block text-[11px] text-emerald-400 font-normal mt-0.5">
                 ({session.homePenalties} - {session.awayPenalties} pens · AET)
               </span>
             )}
             {session.wentToExtraTime && !session.wentToPenalties && (
-              <span className="block text-xs text-sky-400 font-normal mt-1">
+              <span className="block text-[11px] text-sky-400 font-normal mt-0.5">
                 After Extra Time
               </span>
             )}
           </div>
 
-          <div className="flex items-center justify-start gap-3">
+          <div className="flex items-center justify-start gap-2.5">
             <ClubCrest
               shortName={awayClub?.shortName || 'AWY'}
               primaryColor={awayClub?.primaryColor || '#DC2626'}
               secondaryColor={awayClub?.secondaryColor || '#FFFFFF'}
               size="sm"
             />
-            <span className="text-sm sm:text-lg font-bold text-white truncate">{fixture.awayName}</span>
+            <span className="text-sm sm:text-base font-bold text-white truncate">{fixture.awayName}</span>
           </div>
         </div>
 
-        {/* Full 22-Player Animated Tactical Pitch */}
-        <div className="mt-4 rounded-xl overflow-hidden border border-white/12 bg-[#08150E] shadow-inner">
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#0B1D14] border-b border-white/10 text-[11px]">
-            <div className="flex items-center gap-2 text-slate-200 min-w-0">
+        {/* Compact Full 22-Player Animated Tactical Pitch */}
+        <div className="mt-2.5 rounded-lg overflow-hidden border border-white/12 bg-[#08150E] shadow-inner">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-[#0B1D14] border-b border-white/10 text-[11px]">
+            <div className="flex items-center gap-1.5 text-slate-200 min-w-0">
               <span
-                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                className="w-2 h-2 rounded-full shrink-0 border border-white/60"
                 style={{ backgroundColor: pitchFrame.palette.homeFill }}
               />
               <span className="font-semibold truncate">{fixture.homeName}</span>
@@ -525,74 +552,90 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
               {pitchFrame.ball.zoneLabel} · <span className="text-white">{pitchFrame.ball.carrierName}</span>
             </div>
 
-            <div className="flex items-center gap-2 text-slate-200 min-w-0">
+            <div className="flex items-center gap-1.5 text-slate-200 min-w-0">
               <span className="text-slate-400">←</span>
               <span className="font-semibold truncate">{fixture.awayName}</span>
               <span
-                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                className="w-2 h-2 rounded-full shrink-0 border border-white/60"
                 style={{ backgroundColor: pitchFrame.palette.awayFill }}
               />
             </div>
           </div>
 
           <svg
-            viewBox="0 0 1040 420"
+            viewBox={`0 0 ${vbW} ${vbH}`}
             data-tactical-pitch="true"
-            className="w-full h-auto max-h-[440px] block select-none"
+            className="w-full h-auto max-h-[216px] block select-none"
             role="img"
             aria-label={`Live 2D pitch showing all 22 players and ball: ${pitchFrame.ball.zoneLabel}`}
           >
             <defs>
               <clipPath id="left-box-clip">
-                <rect x="178" y="100" width="76" height="220" />
+                <rect x={padX + boxW} y={centerY - boxH / 2} width={60} height={boxH} />
               </clipPath>
               <clipPath id="right-box-clip">
-                <rect x="786" y="100" width="76" height="220" />
+                <rect x={vbW - padX - boxW - 60} y={centerY - boxH / 2} width={60} height={boxH} />
               </clipPath>
             </defs>
 
             {/* Stadium apron */}
-            <rect x="0" y="0" width="1040" height="420" fill="#092919" />
+            <rect x="0" y="0" width={vbW} height={vbH} fill="#092919" />
 
-            {/* Mowed grass bands across full pitch (30..1010) */}
+            {/* Mowed grass bands across full pitch */}
             {Array.from({ length: 12 }).map((_, idx) => (
               <rect
                 key={idx}
-                x={30 + idx * (980 / 12)}
-                y={18}
-                width={980 / 12}
-                height={384}
+                x={padX + idx * (turfW / 12)}
+                y={padY}
+                width={turfW / 12}
+                height={turfH}
                 fill={idx % 2 === 0 ? '#0D4328' : '#104C2E'}
               />
             ))}
 
             {/* Goals (Left & Right nets) */}
-            <rect x="12" y="172" width="18" height="76" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.48)" strokeWidth="1.6" />
-            <rect x="1010" y="172" width="18" height="76" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.48)" strokeWidth="1.6" />
+            <rect
+              x={padX - goalW}
+              y={centerY - goalH / 2}
+              width={goalW}
+              height={goalH}
+              fill="rgba(255,255,255,0.06)"
+              stroke="rgba(255,255,255,0.48)"
+              strokeWidth="1.5"
+            />
+            <rect
+              x={vbW - padX}
+              y={centerY - goalH / 2}
+              width={goalW}
+              height={goalH}
+              fill="rgba(255,255,255,0.06)"
+              stroke="rgba(255,255,255,0.48)"
+              strokeWidth="1.5"
+            />
 
             {/* Pitch Chalk Markings */}
-            <rect x="30" y="18" width="980" height="384" fill="none" stroke="rgba(255,255,255,0.38)" strokeWidth="2" />
-            <line x1="520" y1="18" x2="520" y2="402" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
-            <circle cx="520" cy="210" r="56" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
-            <circle cx="520" cy="210" r="3.5" fill="rgba(255,255,255,0.5)" />
+            <rect x={padX} y={padY} width={turfW} height={turfH} fill="none" stroke="rgba(255,255,255,0.38)" strokeWidth="1.8" />
+            <line x1={centerX} y1={padY} x2={centerX} y2={vbH - padY} stroke="rgba(255,255,255,0.32)" strokeWidth="1.6" />
+            <circle cx={centerX} cy={centerY} r={centerR} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.6" />
+            <circle cx={centerX} cy={centerY} r={3} fill="rgba(255,255,255,0.5)" />
 
             {/* Left Penalty & 6-Yard Boxes */}
-            <rect x="30" y="100" width="148" height="220" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
-            <rect x="30" y="156" width="54" height="108" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" />
-            <circle cx="132" cy="210" r="2.8" fill="rgba(255,255,255,0.55)" />
-            <circle cx="132" cy="210" r="58" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" clipPath="url(#left-box-clip)" />
+            <rect x={padX} y={centerY - boxH / 2} width={boxW} height={boxH} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.6" />
+            <rect x={padX} y={centerY - sixBoxH / 2} width={sixBoxW} height={sixBoxH} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" />
+            <circle cx={padX + penSpotDist} cy={centerY} r={2.5} fill="rgba(255,255,255,0.55)" />
+            <circle cx={padX + penSpotDist} cy={centerY} r={arcR} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" clipPath="url(#left-box-clip)" />
 
             {/* Right Penalty & 6-Yard Boxes */}
-            <rect x="862" y="100" width="148" height="220" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
-            <rect x="956" y="156" width="54" height="108" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" />
-            <circle cx="908" cy="210" r="2.8" fill="rgba(255,255,255,0.55)" />
-            <circle cx="908" cy="210" r="58" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" clipPath="url(#right-box-clip)" />
+            <rect x={vbW - padX - boxW} y={centerY - boxH / 2} width={boxW} height={boxH} fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.6" />
+            <rect x={vbW - padX - sixBoxW} y={centerY - sixBoxH / 2} width={sixBoxW} height={sixBoxH} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" />
+            <circle cx={vbW - padX - penSpotDist} cy={centerY} r={2.5} fill="rgba(255,255,255,0.55)" />
+            <circle cx={vbW - padX - penSpotDist} cy={centerY} r={arcR} fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.4" clipPath="url(#right-box-clip)" />
 
             {/* Corner Arcs */}
-            <path d="M 30 28 A 10 10 0 0 0 40 18" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
-            <path d="M 1000 18 A 10 10 0 0 0 1010 28" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
-            <path d="M 40 402 A 10 10 0 0 0 30 392" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
-            <path d="M 1010 392 A 10 10 0 0 0 1000 402" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+            <path d={`M ${padX} ${padY + 9} A 9 9 0 0 0 ${padX + 9} ${padY}`} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.4" />
+            <path d={`M ${vbW - padX - 9} ${padY} A 9 9 0 0 0 ${vbW - padX} ${padY + 9}`} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.4" />
+            <path d={`M ${padX + 9} ${vbH - padY} A 9 9 0 0 0 ${padX} ${vbH - padY - 9}`} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.4" />
+            <path d={`M ${vbW - padX} ${vbH - padY - 9} A 9 9 0 0 0 ${vbW - padX - 9} ${vbH - padY}`} fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.4" />
 
             {/* Active Ball Action Trail (pass / shot / goal / set piece) */}
             {pitchFrame.ball.trail && (
@@ -610,8 +653,8 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                         ? '#38BDF8'
                         : 'rgba(255,255,255,0.5)'
                 }
-                strokeWidth={pitchFrame.ball.trail.kind === 'goal' ? 3 : 2}
-                strokeDasharray={pitchFrame.ball.trail.kind === 'goal' ? undefined : '6 5'}
+                strokeWidth={pitchFrame.ball.trail.kind === 'goal' ? 2.6 : 1.8}
+                strokeDasharray={pitchFrame.ball.trail.kind === 'goal' ? undefined : '5 4'}
                 strokeLinecap="round"
               />
             )}
@@ -632,7 +675,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 : spot.side === 'home'
                   ? pitchFrame.palette.homeStroke
                   : pitchFrame.palette.awayStroke;
-              const radius = spot.isUser ? 14 : spot.isActiveActor ? 13 : 11.5;
+              const radius = (spot.isUser ? 11.2 : spot.isActiveActor ? 10.2 : 9.2) * tokenScale;
 
               return (
                 <g
@@ -651,21 +694,21 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                     <circle
                       cx={0}
                       cy={0}
-                      r={20}
+                      r={16 * tokenScale}
                       fill="rgba(250, 204, 21, 0.14)"
                       stroke="#FACC15"
-                      strokeWidth="1.8"
-                      strokeDasharray="4 3"
+                      strokeWidth={1.6 * tokenScale}
+                      strokeDasharray="3.5 2.5"
                     />
                   )}
                   {spot.isActiveActor && !spot.isUser && !spot.isSentOff && (
                     <circle
                       cx={0}
                       cy={0}
-                      r={17}
+                      r={13.8 * tokenScale}
                       fill="none"
                       stroke="rgba(255,255,255,0.75)"
-                      strokeWidth="1.4"
+                      strokeWidth={1.3 * tokenScale}
                     />
                   )}
 
@@ -676,19 +719,19 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                     r={radius}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={spot.isUser ? 2.4 : 1.7}
+                    strokeWidth={(spot.isUser ? 2.1 : 1.5) * tokenScale}
                   />
 
                   {/* Position code inside dot */}
                   <text
                     x={0}
-                    y={3.2}
+                    y={2.7 * tokenScale}
                     textAnchor="middle"
-                    fontSize={spot.position.length > 2 ? 7.4 : 8.4}
+                    fontSize={(spot.position.length > 2 ? 6.5 : 7.4) * tokenScale}
                     fontWeight={700}
                     fill="#FFFFFF"
                     stroke="#04120B"
-                    strokeWidth="2"
+                    strokeWidth={1.8 * tokenScale}
                     paintOrder="stroke"
                     style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}
                   >
@@ -699,13 +742,13 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                   {(spot.isUser || spot.isActiveActor || spot.isAssistActor) && !spot.isSentOff && (
                     <text
                       x={0}
-                      y={24}
+                      y={18.5 * tokenScale}
                       textAnchor="middle"
-                      fontSize="9.5"
+                      fontSize={8.5 * tokenScale}
                       fontWeight={spot.isUser ? 700 : 600}
                       fill={spot.isUser ? '#FDE047' : '#F8FAFC'}
                       stroke="#05160D"
-                      strokeWidth="2.8"
+                      strokeWidth={2.5 * tokenScale}
                       paintOrder="stroke"
                     >
                       {spot.isUser ? `${spot.shortLabel} (YOU)` : spot.shortLabel}
@@ -723,20 +766,20 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 transition: moveTransition,
               }}
             >
-              <circle cx={0} cy={1.5} r={7.5} fill="rgba(0,0,0,0.45)" />
+              <circle cx={0} cy={1.2 * tokenScale} r={6 * tokenScale} fill="rgba(0,0,0,0.45)" />
               <circle
                 cx={0}
                 cy={0}
-                r={6.8}
+                r={5.4 * tokenScale}
                 fill="#FFFFFF"
                 stroke="#0B1120"
-                strokeWidth="1.6"
+                strokeWidth={1.4 * tokenScale}
               />
-              <circle cx={0} cy={0} r={2.3} fill="#0B1120" />
+              <circle cx={0} cy={0} r={1.8 * tokenScale} fill="#0B1120" />
             </g>
           </svg>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[#08120D] border-t border-white/8 text-[10px] text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1 bg-[#08120D] border-t border-white/8 text-[10px] text-slate-400">
             <span>
               <strong className="text-yellow-300">Gold Ring:</strong> You ({state.player.primaryPosition}) ·{' '}
               <strong className="text-slate-200">White Ring:</strong> Active on ball
@@ -749,22 +792,22 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
         </div>
 
         {/* Live Match Controls Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mt-2.5">
           <div className="text-xs text-slate-300 tabular-nums">
             {session.userPerf.started ? 'Started' : session.userPerf.subbedInMinute ? `Subbed on ${session.userPerf.subbedInMinute}'` : 'On Bench'} ·{' '}
             {session.userPerf.goals}G · {session.userPerf.assists}A · {session.userPerf.minutesPlayed}&apos; played
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {session.phase !== 'fulltime' && (
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#080E1A] border border-white/10" role="group" aria-label="Live match speed">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#080E1A] border border-white/10" role="group" aria-label="Live match speed">
                 {(['Slow', 'Normal', 'Fast', 'Instant'] as MatchSpeed[]).map((sp) => (
                   <button
                     key={sp}
                     type="button"
                     disabled={decisionLocked}
                     onClick={() => handleSpeedChange(sp)}
-                    className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer disabled:opacity-40 whitespace-nowrap ${
+                    className={`px-2 py-1 rounded text-[11px] font-medium cursor-pointer disabled:opacity-40 whitespace-nowrap ${
                       session.speed === sp ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -778,7 +821,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
               <button
                 type="button"
                 onClick={handleContinueSecondHalf}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 Start Second Half
               </button>
@@ -790,7 +833,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 data-pause-toggle="true"
                 disabled={decisionLocked}
                 onClick={handleTogglePause}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#080E1A] border border-white/10 text-xs font-medium text-white cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#080E1A] border border-white/10 text-xs font-medium text-white cursor-pointer disabled:opacity-40 whitespace-nowrap"
               >
                 {running && !session.paused ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 {running && !session.paused ? 'Pause' : 'Resume'}
@@ -803,7 +846,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 data-sim-end="true"
                 disabled={decisionLocked}
                 onClick={simInstantToEnd}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 text-xs font-medium text-slate-200 cursor-pointer disabled:opacity-40 whitespace-nowrap"
               >
                 <FastForward className="w-3.5 h-3.5" />
                 Instant Finish
@@ -815,7 +858,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 type="button"
                 data-finish-match="true"
                 onClick={() => onCompleteMatch(extractMatchSummary(session))}
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Confirm Full-Time Report
@@ -827,27 +870,29 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
 
       {/* Controlled Staged Interactive Key Moment Panel (Zero auto-select, requires Confirm) */}
       {session.pendingKeyMoment && (
-        <div className="bg-[#131F35] border border-emerald-500/45 rounded-xl p-5 space-y-4">
+        <div className="bg-[#131F35] border border-emerald-500/45 rounded-xl p-3.5 sm:p-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-emerald-400">
               {session.pendingKeyMoment.turnPrompt}
             </span>
-            <span className="text-xs font-mono text-slate-300 tabular-nums">
+            <span className="text-xs font-mono text-slate-300 tabular-nums shrink-0">
               {session.pendingKeyMoment.minute}&apos; · {session.pendingKeyMoment.scoreline}
             </span>
           </div>
 
           <div>
-            <p className="text-xs text-slate-400">
-              Zone: <strong className="text-slate-200">{session.pendingKeyMoment.pitchZone}</strong> · Pressure:{' '}
-              <strong className="text-slate-200">{session.pendingKeyMoment.pressureLevel}</strong> · Space:{' '}
-              <strong className="text-slate-200">{session.pendingKeyMoment.availableSpace}</strong>
-            </p>
-            <h3 className="text-lg font-bold text-white mt-1">{session.pendingKeyMoment.title}</h3>
-            <p className="text-sm text-slate-300 mt-1">{session.pendingKeyMoment.situation}</p>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-base font-bold text-white leading-snug">{session.pendingKeyMoment.title}</h3>
+              <span className="text-[11px] text-slate-400">
+                Zone: <strong className="text-slate-200">{session.pendingKeyMoment.pitchZone}</strong> · Pressure:{' '}
+                <strong className="text-slate-200">{session.pendingKeyMoment.pressureLevel}</strong> · Space:{' '}
+                <strong className="text-slate-200">{session.pendingKeyMoment.availableSpace}</strong>
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-300 mt-0.5 line-clamp-2">{session.pendingKeyMoment.situation}</p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {session.pendingKeyMoment.choices.map((ch) => {
               const isSelected = stagedChoiceId === ch.id;
               return (
@@ -857,7 +902,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                   data-choice-id={ch.id}
                   disabled={isResolvingChoice}
                   onClick={() => setStagedChoiceId(ch.id)}
-                  className={`p-3.5 rounded-lg text-left cursor-pointer transition-colors border ${
+                  className={`px-3 py-2 rounded-lg text-left cursor-pointer transition-colors border ${
                     isSelected
                       ? 'bg-emerald-950/60 border-emerald-400 text-white'
                       : 'bg-[#080E1A] hover:bg-[#101829] border-white/10 hover:border-white/25'
@@ -872,21 +917,21 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                       {ch.riskLevel ? `${ch.riskLevel} Risk` : ch.category}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-1">{ch.description}</p>
+                  <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{ch.description}</p>
                 </button>
               );
             })}
           </div>
 
           {/* Explicit Confirmation & Reconsider Bar */}
-          <div className="pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
             <div className="text-xs text-slate-300">
               {stagedChoice ? (
                 <span>
                   Selected: <strong className="text-emerald-300">{stagedChoice.label}</strong> (Tests {formatAttributeLabel(stagedChoice.primaryAttr)})
                 </span>
               ) : (
-                <span>Select one option above, then confirm when ready. Simulation waits for your confirmation.</span>
+                <span>Select an option above, then click Confirm Decision.</span>
               )}
             </div>
 
@@ -897,7 +942,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                   data-reconsider-decision="true"
                   disabled={isResolvingChoice}
                   onClick={() => setStagedChoiceId(null)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 text-xs font-medium text-slate-300 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 text-xs font-medium text-slate-300 cursor-pointer whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Reconsider
@@ -908,7 +953,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
                 data-confirm-decision="true"
                 disabled={!stagedChoice || isResolvingChoice}
                 onClick={handleConfirmDecision}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Confirm Decision

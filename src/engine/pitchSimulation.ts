@@ -311,10 +311,24 @@ export function computeLivePitchFrame(
     const uDir = session.userTeamSide === 'home' ? 1 : -1;
     const uSlot = allSlots.find((s) => s.player.isUser);
     const baseLaneY = uSlot ? uSlot.baseY : 50;
-    if (moment.pitchZone === 'inside_box') {
+    const zoneKey = (moment.pitchZone || '').toLowerCase();
+    const sitType = moment.situationType;
+
+    if (zoneKey.includes('own') || zoneKey.includes('defensive') || zoneKey === 'defensive_box' || sitType === 'defend_counter' || sitType === 'goalkeeper_threat') {
+      ballX = session.userTeamSide === 'home' ? 18 : 82;
+      ballY = clamp(baseLaneY * 0.6 + 20, 26, 74);
+    } else if (
+      zoneKey === 'inside_box' ||
+      zoneKey.includes('penalty box') ||
+      zoneKey.includes('penalty spot') ||
+      zoneKey.includes('six-yard') ||
+      sitType === 'inside_box'
+    ) {
       ballX = session.userTeamSide === 'home' ? 88 : 12;
-      ballY = clamp(44 + Math.sin(animPhase * 0.7) * 6, 36, 64);
-    } else if (moment.pitchZone === 'set_piece') {
+      ballY = zoneKey.includes('penalty spot')
+        ? 50
+        : clamp(44 + Math.sin(animPhase * 0.7) * 6, 36, 64);
+    } else if (zoneKey === 'set_piece' || zoneKey.includes('set piece') || sitType === 'set_piece') {
       ballX = session.userTeamSide === 'home' ? 81 : 19;
       ballY = baseLaneY < 50 ? 28 : 72;
       trail = {
@@ -324,12 +338,16 @@ export function computeLivePitchFrame(
         y2: 49,
         kind: 'set_piece',
       };
-    } else if (moment.pitchZone === 'attack_space' || moment.pitchZone === 'final_third') {
+    } else if (
+      zoneKey === 'attack_space' ||
+      zoneKey === 'final_third' ||
+      zoneKey.includes('final third') ||
+      zoneKey.includes('edge of') ||
+      zoneKey.includes('wide flank') ||
+      sitType === 'attack_space'
+    ) {
       ballX = session.userTeamSide === 'home' ? 75 : 25;
       ballY = clamp(baseLaneY * 0.7 + 15, 22, 78);
-    } else if (moment.pitchZone === 'defensive_box') {
-      ballX = session.userTeamSide === 'home' ? 19 : 81;
-      ballY = clamp(baseLaneY * 0.6 + 20, 26, 74);
     } else {
       ballX = 50 + uDir * 9;
       ballY = clamp(baseLaneY * 0.6 + 20, 25, 75);
@@ -507,37 +525,41 @@ export function computeLivePitchFrame(
     };
   });
 
-  // Two-pass collision separation so active spots and labels have clean breathing room
+  // Three-pass visual-space separation so all active spots (including around GKs) keep clean breathing room
   const activeIndices = rawSpots
     .map((s, i) => ({ s, i }))
-    .filter(({ s }) => !s.isSentOff && !s.isKeeper);
+    .filter(({ s }) => !s.isSentOff);
+  const X_UNITS = 11.0;
+  const Y_UNITS = 2.25;
   for (let pass = 0; pass < 3; pass++) {
     for (let a = 0; a < activeIndices.length; a++) {
       for (let b = a + 1; b < activeIndices.length; b++) {
         const spA = rawSpots[activeIndices[a].i];
         const spB = rawSpots[activeIndices[b].i];
-        const dx = spB.x - spA.x;
-        const dy = spB.y - spA.y;
-        const dist = Math.hypot(dx, dy);
-        const minDist = spA.isUser || spB.isUser ? 8.6 : 7.0;
-        if (dist < minDist) {
+        const vx = (spB.x - spA.x) * X_UNITS;
+        const vy = (spB.y - spA.y) * Y_UNITS;
+        const vDist = Math.hypot(vx, vy);
+        const minVisual = spA.isUser || spB.isUser ? 31 : 24;
+        if (vDist < minVisual) {
           const angle = ((a * 7 + b * 13) % 8) * (Math.PI / 4);
-          const nx = dist > 0.25 ? dx / dist : Math.cos(angle);
-          const ny = dist > 0.25 ? dy / dist : Math.sin(angle);
-          const delta = minDist - dist;
-          const aPinned = spA.isUser || (spA.isActiveActor && !spB.isUser);
-          const bPinned = spB.isUser || (spB.isActiveActor && !spA.isUser);
+          const nx = vDist > 1.2 ? vx / vDist : Math.cos(angle);
+          const ny = vDist > 1.2 ? vy / vDist : Math.sin(angle);
+          const deltaV = minVisual - vDist;
+          const stepX = (nx * deltaV) / X_UNITS;
+          const stepY = (ny * deltaV) / Y_UNITS;
+          const aPinned = spA.isKeeper || spA.isUser || (spA.isActiveActor && !spB.isUser);
+          const bPinned = spB.isKeeper || spB.isUser || (spB.isActiveActor && !spA.isUser);
           if (aPinned && !bPinned) {
-            spB.x = clamp(spB.x + nx * delta, 6, 94);
-            spB.y = clamp(spB.y + ny * delta, 8, 92);
+            spB.x = clamp(spB.x + stepX, 6, 94);
+            spB.y = clamp(spB.y + stepY, 10, 90);
           } else if (bPinned && !aPinned) {
-            spA.x = clamp(spA.x - nx * delta, 6, 94);
-            spA.y = clamp(spA.y - ny * delta, 8, 92);
-          } else {
-            spA.x = clamp(spA.x - nx * delta * 0.5, 6, 94);
-            spA.y = clamp(spA.y - ny * delta * 0.5, 8, 92);
-            spB.x = clamp(spB.x + nx * delta * 0.5, 6, 94);
-            spB.y = clamp(spB.y + ny * delta * 0.5, 8, 92);
+            spA.x = clamp(spA.x - stepX, 6, 94);
+            spA.y = clamp(spA.y - stepY, 10, 90);
+          } else if (!aPinned || !bPinned) {
+            spA.x = clamp(spA.x - stepX * 0.5, 6, 94);
+            spA.y = clamp(spA.y - stepY * 0.5, 10, 90);
+            spB.x = clamp(spB.x + stepX * 0.5, 6, 94);
+            spB.y = clamp(spB.y + stepY * 0.5, 10, 90);
           }
         }
       }
