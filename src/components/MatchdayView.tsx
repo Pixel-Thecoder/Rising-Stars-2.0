@@ -19,6 +19,7 @@ import {
   runInstantMatch,
 } from '../engine/matchEngine';
 import { formatAttributeLabel } from '../engine/signatureMovesEngine';
+import { computeLivePitchFrame } from '../engine/pitchSimulation';
 import { ClubCrest } from './PlayerPortrait';
 import { Play, Pause, FastForward, CheckCircle2, RotateCcw, Sparkles } from 'lucide-react';
 
@@ -54,6 +55,17 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
   const [stagedChoiceId, setStagedChoiceId] = useState<string | null>(null);
   const [isResolvingChoice, setIsResolvingChoice] = useState(false);
   const [naturalPauseMs, setNaturalPauseMs] = useState(0);
+  const [animPhase, setAnimPhase] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReducedMotion(mq.matches);
+    const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener?.('change', handler);
+    return () => mq.removeEventListener?.('change', handler);
+  }, []);
 
   // Reset session when fixture changes
   useEffect(() => {
@@ -62,7 +74,21 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
     setStagedChoiceId(null);
     setIsResolvingChoice(false);
     setNaturalPauseMs(0);
+    setAnimPhase(0);
   }, [fixture?.id]);
+
+  // Continuous live pitch movement ticker while play is active
+  useEffect(() => {
+    if (reducedMotion || !running || !session) return;
+    if (session.paused || session.pendingKeyMoment || session.phase === 'fulltime' || session.phase === 'halftime') {
+      return;
+    }
+    const pulseMs = session.speed === 'Fast' ? 220 : session.speed === 'Slow' ? 520 : 340;
+    const id = window.setInterval(() => {
+      setAnimPhase((p) => p + 0.42);
+    }, pulseMs);
+    return () => window.clearInterval(id);
+  }, [reducedMotion, running, session?.paused, session?.pendingKeyMoment, session?.phase, session?.speed]);
 
   // Controlled live tick loop — never advances when paused or awaiting a player decision
   useEffect(() => {
@@ -384,10 +410,33 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
     );
   }
 
-  const lastEvent = session.events[session.events.length - 1];
-  const ballX = lastEvent?.team === 'home' ? 68 : 32;
   const stagedChoice = session.pendingKeyMoment?.choices.find((c) => c.id === stagedChoiceId) || null;
   const decisionLocked = Boolean(session.pendingKeyMoment);
+
+  const pitchFrame = computeLivePitchFrame(
+    session,
+    state.player,
+    {
+      homePrimary: homeClub?.primaryColor,
+      homeSecondary: homeClub?.secondaryColor,
+      awayPrimary: awayClub?.primaryColor,
+      awaySecondary: awayClub?.secondaryColor,
+    },
+    animPhase
+  );
+
+  // SVG viewport constants (1040 x 420 full-width canvas; active pitch: x 30..1010, y 18..402)
+  const toSvgX = (nx: number) => 30 + (nx / 100) * 980;
+  const toSvgY = (ny: number) => 18 + (ny / 100) * 384;
+  const ballSvgX = toSvgX(pitchFrame.ball.x);
+  const ballSvgY = toSvgY(pitchFrame.ball.y);
+  const moveTransition = reducedMotion
+    ? 'none'
+    : session.speed === 'Fast'
+      ? 'transform 260ms linear'
+      : session.speed === 'Slow'
+        ? 'transform 560ms ease-out'
+        : 'transform 380ms ease-out';
 
   return (
     <div className="space-y-5">
@@ -460,24 +509,243 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
           </div>
         </div>
 
-        {/* SVG Tactical Pitch Strip */}
-        <div className="mt-4 rounded-lg overflow-hidden border border-white/10 bg-[#0B3B24]">
-          <svg viewBox="0 0 400 100" className="w-full h-24" aria-hidden="true">
-            <rect x="4" y="4" width="392" height="92" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" />
-            <line x1="200" y1="4" x2="200" y2="96" stroke="rgba(255,255,255,0.25)" strokeWidth="1.5" />
-            <circle cx="200" cy="50" r="18" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="1.5" />
-            <rect x="4" y="24" width="38" height="52" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="1.5" />
-            <rect x="358" y="24" width="38" height="52" fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="1.5" />
-            <circle
-              cx={(ballX / 100) * 380 + 10}
-              cy={50}
-              r="5.5"
-              fill="#FFFFFF"
-              stroke="#080E1A"
-              strokeWidth="1.5"
-              style={{ transition: session.speed === 'Slow' ? 'cx 750ms ease' : 'cx 350ms ease' }}
-            />
+        {/* Full 22-Player Animated Tactical Pitch */}
+        <div className="mt-4 rounded-xl overflow-hidden border border-white/12 bg-[#08150E] shadow-inner">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-[#0B1D14] border-b border-white/10 text-[11px]">
+            <div className="flex items-center gap-2 text-slate-200 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: pitchFrame.palette.homeFill }}
+              />
+              <span className="font-semibold truncate">{fixture.homeName}</span>
+              <span className="text-slate-400">→</span>
+            </div>
+
+            <div className="text-emerald-300 font-medium truncate">
+              {pitchFrame.ball.zoneLabel} · <span className="text-white">{pitchFrame.ball.carrierName}</span>
+            </div>
+
+            <div className="flex items-center gap-2 text-slate-200 min-w-0">
+              <span className="text-slate-400">←</span>
+              <span className="font-semibold truncate">{fixture.awayName}</span>
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/60"
+                style={{ backgroundColor: pitchFrame.palette.awayFill }}
+              />
+            </div>
+          </div>
+
+          <svg
+            viewBox="0 0 1040 420"
+            data-tactical-pitch="true"
+            className="w-full h-auto max-h-[440px] block select-none"
+            role="img"
+            aria-label={`Live 2D pitch showing all 22 players and ball: ${pitchFrame.ball.zoneLabel}`}
+          >
+            <defs>
+              <clipPath id="left-box-clip">
+                <rect x="178" y="100" width="76" height="220" />
+              </clipPath>
+              <clipPath id="right-box-clip">
+                <rect x="786" y="100" width="76" height="220" />
+              </clipPath>
+            </defs>
+
+            {/* Stadium apron */}
+            <rect x="0" y="0" width="1040" height="420" fill="#092919" />
+
+            {/* Mowed grass bands across full pitch (30..1010) */}
+            {Array.from({ length: 12 }).map((_, idx) => (
+              <rect
+                key={idx}
+                x={30 + idx * (980 / 12)}
+                y={18}
+                width={980 / 12}
+                height={384}
+                fill={idx % 2 === 0 ? '#0D4328' : '#104C2E'}
+              />
+            ))}
+
+            {/* Goals (Left & Right nets) */}
+            <rect x="12" y="172" width="18" height="76" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.48)" strokeWidth="1.6" />
+            <rect x="1010" y="172" width="18" height="76" fill="rgba(255,255,255,0.06)" stroke="rgba(255,255,255,0.48)" strokeWidth="1.6" />
+
+            {/* Pitch Chalk Markings */}
+            <rect x="30" y="18" width="980" height="384" fill="none" stroke="rgba(255,255,255,0.38)" strokeWidth="2" />
+            <line x1="520" y1="18" x2="520" y2="402" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
+            <circle cx="520" cy="210" r="56" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
+            <circle cx="520" cy="210" r="3.5" fill="rgba(255,255,255,0.5)" />
+
+            {/* Left Penalty & 6-Yard Boxes */}
+            <rect x="30" y="100" width="148" height="220" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
+            <rect x="30" y="156" width="54" height="108" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" />
+            <circle cx="132" cy="210" r="2.8" fill="rgba(255,255,255,0.55)" />
+            <circle cx="132" cy="210" r="58" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" clipPath="url(#left-box-clip)" />
+
+            {/* Right Penalty & 6-Yard Boxes */}
+            <rect x="862" y="100" width="148" height="220" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.8" />
+            <rect x="956" y="156" width="54" height="108" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" />
+            <circle cx="908" cy="210" r="2.8" fill="rgba(255,255,255,0.55)" />
+            <circle cx="908" cy="210" r="58" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6" clipPath="url(#right-box-clip)" />
+
+            {/* Corner Arcs */}
+            <path d="M 30 28 A 10 10 0 0 0 40 18" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+            <path d="M 1000 18 A 10 10 0 0 0 1010 28" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+            <path d="M 40 402 A 10 10 0 0 0 30 392" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+            <path d="M 1010 392 A 10 10 0 0 0 1000 402" fill="none" stroke="rgba(255,255,255,0.32)" strokeWidth="1.5" />
+
+            {/* Active Ball Action Trail (pass / shot / goal / set piece) */}
+            {pitchFrame.ball.trail && (
+              <line
+                x1={toSvgX(pitchFrame.ball.trail.x1)}
+                y1={toSvgY(pitchFrame.ball.trail.y1)}
+                x2={toSvgX(pitchFrame.ball.trail.x2)}
+                y2={toSvgY(pitchFrame.ball.trail.y2)}
+                stroke={
+                  pitchFrame.ball.trail.kind === 'goal'
+                    ? '#34D399'
+                    : pitchFrame.ball.trail.kind === 'shot'
+                      ? '#FBBF24'
+                      : pitchFrame.ball.trail.kind === 'set_piece'
+                        ? '#38BDF8'
+                        : 'rgba(255,255,255,0.5)'
+                }
+                strokeWidth={pitchFrame.ball.trail.kind === 'goal' ? 3 : 2}
+                strokeDasharray={pitchFrame.ball.trail.kind === 'goal' ? undefined : '6 5'}
+                strokeLinecap="round"
+              />
+            )}
+
+            {/* 22 Player Spots */}
+            {pitchFrame.spots.map((spot) => {
+              const sx = toSvgX(spot.x);
+              const sy = toSvgY(spot.y);
+              const fill = spot.isKeeper
+                ? spot.side === 'home'
+                  ? '#10B981'
+                  : '#F59E0B'
+                : spot.side === 'home'
+                  ? pitchFrame.palette.homeFill
+                  : pitchFrame.palette.awayFill;
+              const stroke = spot.isUser
+                ? '#FACC15'
+                : spot.side === 'home'
+                  ? pitchFrame.palette.homeStroke
+                  : pitchFrame.palette.awayStroke;
+              const radius = spot.isUser ? 14 : spot.isActiveActor ? 13 : 11.5;
+
+              return (
+                <g
+                  key={spot.id}
+                  data-pitch-spot={spot.isUser ? 'user' : spot.side}
+                  opacity={spot.isSentOff ? 0.3 : 1}
+                  style={{
+                    transform: `translate(${sx}px, ${sy}px)`,
+                    transition: moveTransition,
+                  }}
+                >
+                  <title>{`${spot.name} (${spot.position})`}</title>
+
+                  {/* Highlight ring for the user's player or active ball-carrier */}
+                  {spot.isUser && !spot.isSentOff && (
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={20}
+                      fill="rgba(250, 204, 21, 0.14)"
+                      stroke="#FACC15"
+                      strokeWidth="1.8"
+                      strokeDasharray="4 3"
+                    />
+                  )}
+                  {spot.isActiveActor && !spot.isUser && !spot.isSentOff && (
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={17}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.75)"
+                      strokeWidth="1.4"
+                    />
+                  )}
+
+                  {/* Player token circle */}
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={radius}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={spot.isUser ? 2.4 : 1.7}
+                  />
+
+                  {/* Position code inside dot */}
+                  <text
+                    x={0}
+                    y={3.2}
+                    textAnchor="middle"
+                    fontSize={spot.position.length > 2 ? 7.4 : 8.4}
+                    fontWeight={700}
+                    fill="#FFFFFF"
+                    stroke="#04120B"
+                    strokeWidth="2"
+                    paintOrder="stroke"
+                    style={{ fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}
+                  >
+                    {spot.isSentOff ? 'RC' : spot.position}
+                  </text>
+
+                  {/* Name callout under user, active actor, or assist actor */}
+                  {(spot.isUser || spot.isActiveActor || spot.isAssistActor) && !spot.isSentOff && (
+                    <text
+                      x={0}
+                      y={24}
+                      textAnchor="middle"
+                      fontSize="9.5"
+                      fontWeight={spot.isUser ? 700 : 600}
+                      fill={spot.isUser ? '#FDE047' : '#F8FAFC'}
+                      stroke="#05160D"
+                      strokeWidth="2.8"
+                      paintOrder="stroke"
+                    >
+                      {spot.isUser ? `${spot.shortLabel} (YOU)` : spot.shortLabel}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Moving Football */}
+            <g
+              data-pitch-ball="true"
+              style={{
+                transform: `translate(${ballSvgX}px, ${ballSvgY}px)`,
+                transition: moveTransition,
+              }}
+            >
+              <circle cx={0} cy={1.5} r={7.5} fill="rgba(0,0,0,0.45)" />
+              <circle
+                cx={0}
+                cy={0}
+                r={6.8}
+                fill="#FFFFFF"
+                stroke="#0B1120"
+                strokeWidth="1.6"
+              />
+              <circle cx={0} cy={0} r={2.3} fill="#0B1120" />
+            </g>
           </svg>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5 bg-[#08120D] border-t border-white/8 text-[10px] text-slate-400">
+            <span>
+              <strong className="text-yellow-300">Gold Ring:</strong> You ({state.player.primaryPosition}) ·{' '}
+              <strong className="text-slate-200">White Ring:</strong> Active on ball
+            </span>
+            <span className="font-mono tabular-nums">
+              {pitchFrame.spots.filter((s) => s.side === 'home' && !s.isSentOff).length}v
+              {pitchFrame.spots.filter((s) => s.side === 'away' && !s.isSentOff).length} on pitch
+            </span>
+          </div>
         </div>
 
         {/* Live Match Controls Bar */}

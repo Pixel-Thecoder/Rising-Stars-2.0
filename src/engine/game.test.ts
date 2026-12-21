@@ -24,6 +24,7 @@ import {
 } from './competitionEngine';
 import { applyTrainingSession } from './playerDevelopment';
 import { runCompleteAutoMatch, createLiveMatchSession, advanceMatchTick, formatMatchClock } from './matchEngine';
+import { computeLivePitchFrame, resolvePitchKitPalette } from './pitchSimulation';
 import {
   canSimulateWorldCupStage,
   createInitialWorldCup,
@@ -2506,6 +2507,141 @@ test('Previous-season Golden Boots are recovered from seasonHistory, awardsHisto
 
   // Strict idempotency
   assert.deepEqual(reconcileTrophiesFromState(legacy), [], 'Repeated Golden Boot sync must be idempotent');
+
+  // 3. Past-season U18 ('Academy') & lower-league Golden Boot recovery even when goals < global Golden Shoe winner
+  const academySave = createNewCareer(createRandomQuickStartConfig(createRng(9191)));
+  const engClub = academySave.clubs.find((c) => c.name === 'Wolverhampton') || academySave.clubs.find((c) => c.countryId === 'eng')!;
+  const engYouth = findYouthLeagueAndClub(academySave.leagues, engClub, academySave.clubs, 'U18').youthLeague;
+  const thirdTierEng = academySave.leagues.find((l) => l.name === 'EFL League One') || academySave.leagues.find((l) => !l.isYouth)!;
+  const spanishChamp = academySave.clubs.find((c) => c.name === 'Real Madrid') || academySave.clubs[0];
+
+  academySave.season = 2029;
+  academySave.currentDate = '2029-09-01';
+  academySave.trophies = [];
+  academySave.seasonHistory = [
+    {
+      season: 2026,
+      clubName: engClub.name,
+      squadTier: 'U18',
+      leagueName: 'Academy',
+      appearances: 22,
+      goals: 17,
+      assists: 8,
+      avgRating: 8.1,
+      trophies: [],
+    },
+    {
+      season: 2027,
+      clubName: academySave.clubs.find((c) => c.leagueId === thirdTierEng.id)?.name || engClub.name,
+      squadTier: 'First Team',
+      leagueName: thirdTierEng.name,
+      appearances: 38,
+      goals: 21,
+      assists: 10,
+      avgRating: 8.0,
+      trophies: [],
+    },
+  ];
+  academySave.awardsHistory = [
+    {
+      season: 2026,
+      awardName: 'Golden Shoe',
+      winnerId: 'ai_1',
+      winnerName: 'Erling AI',
+      clubOrNation: spanishChamp.name,
+      isUser: false,
+      statsLine: '26 league goals',
+    },
+    {
+      season: 2027,
+      awardName: 'Golden Shoe',
+      winnerId: 'ai_2',
+      winnerName: 'Kylian AI',
+      clubOrNation: spanishChamp.name,
+      isUser: false,
+      statsLine: '28 league goals',
+    },
+  ];
+
+  const recovered = reconcileTrophiesFromState(academySave);
+  assert.ok(recovered.length >= 2, `Expected youth & lower-league Golden Boots recovered, got: ${recovered.join(', ')}`);
+  if (engYouth) {
+    assert.ok(
+      academySave.trophies.some((t) => t.name === `${engYouth.name} Golden Boot` && t.season === 2026),
+      `Expected resolved ${engYouth.name} Golden Boot for 2026 'Academy' season`
+    );
+  }
+  assert.ok(
+    academySave.trophies.some((t) => t.name === `${thirdTierEng.name} Golden Boot` && t.season === 2027),
+    `Expected ${thirdTierEng.name} Golden Boot for 2027 season`
+  );
+});
+
+test('Live 2D tactical pitch computes all 22 moving spots, non-clashing kits, sent-off state, and key moment positioning', () => {
+  const career = createNewCareer(createRandomQuickStartConfig(createRng(7070)));
+  const fix = career.upcomingFixtures[0];
+  const home = career.clubs.find((c) => c.id === fix.homeClubId)!;
+  const away = career.clubs.find((c) => c.id === fix.awayClubId)!;
+  const userSide = fix.awayClubId === career.player.clubId ? 'away' : 'home';
+
+  const palette = resolvePitchKitPalette('#DC2626', '#FFFFFF', '#D91E28', '#FFFFFF');
+  assert.notEqual(palette.homeFill.toLowerCase(), palette.awayFill.toLowerCase(), 'Clashing primary kit colors must be separated');
+
+  const session = createLiveMatchSession(fix, home, away, career.aiPlayers, career.player, userSide, 'Manual', 4242, 'Normal');
+  const preFrame = computeLivePitchFrame(session, career.player, {
+    homePrimary: home.primaryColor,
+    homeSecondary: home.secondaryColor,
+    awayPrimary: away.primaryColor,
+    awaySecondary: away.secondaryColor,
+  }, 0);
+  assert.equal(preFrame.spots.length, 22, 'Pitch must render all 22 starters (11 home + 11 away)');
+  assert.equal(preFrame.spots.filter((s) => s.side === 'home').length, 11);
+  assert.equal(preFrame.spots.filter((s) => s.side === 'away').length, 11);
+  assert.equal(preFrame.spots.filter((s) => s.isUser).length, 1, 'Exactly one player spot must be flagged as the user');
+
+  // Active play frames move outfield spots smoothly as animPhase advances
+  const liveSession = {
+    ...session,
+    phase: 'first-half' as const,
+    minute: 24,
+    possessionSide: 'home' as const,
+    stepCounter: 5,
+    sentOffActorIds: [session.awayLineup[2].id],
+  };
+  const frameA = computeLivePitchFrame(liveSession, career.player, { homePrimary: '#1D4ED8', awayPrimary: '#DC2626' }, 0);
+  const frameB = computeLivePitchFrame(liveSession, career.player, { homePrimary: '#1D4ED8', awayPrimary: '#DC2626' }, 1.8);
+
+  const movedCount = frameA.spots.filter((spA) => {
+    const spB = frameB.spots.find((x) => x.id === spA.id)!;
+    return Math.hypot(spB.x - spA.x, spB.y - spA.y) > 0.2;
+  }).length;
+  assert.ok(movedCount >= 14, `Expected outfield player spots to move organically across animPhase ticks (moved: ${movedCount})`);
+  assert.equal(frameA.spots.find((s) => s.id === session.awayLineup[2].id)?.isSentOff, true);
+
+  // Key moment inside_box places user spot & ball inside opponent penalty box
+  const kmSession = {
+    ...liveSession,
+    pendingKeyMoment: {
+      id: 'km_box',
+      minute: 67,
+      phase: 'Attacking' as const,
+      situationType: 'inside_box' as const,
+      title: 'Loose Ball in Box',
+      situation: 'Tap in chance',
+      scoreline: '1 - 1',
+      pitchZone: 'inside_box' as const,
+      pressureLevel: 'High' as const,
+      availableSpace: 'Tight' as const,
+      turnPrompt: 'Your Call',
+      choices: [],
+    },
+  };
+  const kmFrame = computeLivePitchFrame(kmSession, career.player, {}, 0);
+  if (userSide === 'home') {
+    assert.ok(kmFrame.ball.x > 80, `Expected ball inside right penalty box for home attack, got ${kmFrame.ball.x}`);
+  } else {
+    assert.ok(kmFrame.ball.x < 20, `Expected ball inside left penalty box for away attack, got ${kmFrame.ball.x}`);
+  }
 });
 
 

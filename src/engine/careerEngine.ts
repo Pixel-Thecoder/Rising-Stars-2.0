@@ -1779,16 +1779,26 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
           });
         }
         // Winning the global European Golden Shoe implies also winning that season's league Golden Boot
-        if (isGlobalShoe && !hasLeagueGoldenBootSeason(aw.season) && Array.isArray(state.seasonHistory)) {
-          const histMatch = state.seasonHistory.find((sh) => sh.season === aw.season);
-          if (histMatch?.leagueName && histMatch.leagueName !== 'Academy') {
+        if (isGlobalShoe && !hasLeagueGoldenBootSeason(aw.season)) {
+          const histMatch = Array.isArray(state.seasonHistory)
+            ? state.seasonHistory.find((sh) => sh.season === aw.season)
+            : undefined;
+          const clubMatch =
+            state.clubs.find((c) => c.name.toLowerCase() === (histMatch?.clubName || aw.clubOrNation || '').toLowerCase()) ||
+            userClub;
+          const clubLeague = clubMatch ? state.leagues.find((l) => l.id === clubMatch.leagueId) : undefined;
+          const resolvedShoeLeague =
+            histMatch?.leagueName && histMatch.leagueName !== 'Academy'
+              ? histMatch.leagueName
+              : clubLeague?.name;
+          if (resolvedShoeLeague && resolvedShoeLeague !== 'Academy') {
             addSilent({
-              name: `${histMatch.leagueName} Golden Boot`,
+              name: `${resolvedShoeLeague} Golden Boot`,
               competitionType: 'Award',
               season: aw.season,
               seasonLabel: `${aw.season}/${aw.season + 1}`,
               date: `${aw.season + 1}-06-15`,
-              clubOrNation: histMatch.clubName || aw.clubOrNation || userClub?.name || 'Your Club',
+              clubOrNation: histMatch?.clubName || aw.clubOrNation || userClub?.name || 'Your Club',
               wonByUser: true,
             });
           }
@@ -1817,29 +1827,78 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
       }
 
       // Recover previous-season League Golden Boot for legacy saves where seasonHistory
-      // was recorded before Golden Boot trophy tracking existed and the user outscored
-      // the recorded global Golden Shoe AI leader for that same season.
-      if (
-        sh.season < currentSeason &&
-        sh.goals > 0 &&
-        sh.leagueName &&
-        sh.leagueName !== 'Academy' &&
-        !hasLeagueGoldenBootSeason(sh.season) &&
-        Array.isArray(state.awardsHistory)
-      ) {
-        const shoeAward = state.awardsHistory.find(
-          (aw) => aw.season === sh.season && /golden\s*shoe/i.test(aw.awardName)
+      // was recorded before Golden Boot trophy tracking existed (including Youth, Reserve,
+      // lower divisions, and pre-rebalance campaigns where global Golden Shoe had more goals).
+      if (sh.season < currentSeason && sh.goals > 0 && !hasLeagueGoldenBootSeason(sh.season)) {
+        const shClub = state.clubs.find(
+          (c) => c.name.trim().toLowerCase() === (sh.clubName || '').trim().toLowerCase()
         );
-        if (shoeAward) {
-          const m = shoeAward.statsLine?.match(/(\d+)/);
+        const isYouthSeason = sh.squadTier !== 'First Team' && sh.squadTier !== 'Reserve';
+        const isReserveOrYouth = sh.squadTier !== 'First Team';
+        const seniorLeague = shClub ? state.leagues.find((l) => l.id === shClub.leagueId) : undefined;
+        const youthMatch = shClub
+          ? findYouthLeagueAndClub(state.leagues, shClub, state.clubs, sh.squadTier).youthLeague
+          : undefined;
+        const rawLeagueNorm = (sh.leagueName || '').trim().toLowerCase();
+        const namedLeague = state.leagues.find((l) => l.name.trim().toLowerCase() === rawLeagueNorm);
+
+        let matchedLeague = namedLeague;
+        if (isYouthSeason && youthMatch) {
+          if (!matchedLeague || !matchedLeague.isYouth || sh.leagueName === 'Academy' || sh.leagueName === seniorLeague?.name) {
+            matchedLeague = youthMatch;
+          }
+        } else if (!matchedLeague && seniorLeague) {
+          matchedLeague = seniorLeague;
+        }
+
+        const resolvedLeagueName =
+          isYouthSeason && youthMatch && (!sh.leagueName || sh.leagueName === 'Academy' || sh.leagueName === seniorLeague?.name)
+            ? youthMatch.name
+            : sh.leagueName && sh.leagueName !== 'Academy'
+              ? sh.leagueName
+              : matchedLeague?.name || '';
+
+        if (resolvedLeagueName && resolvedLeagueName !== 'Academy') {
+          const expectedMatches = matchedLeague
+            ? Math.max(10, (matchedLeague.clubIds.length - 1) * 2)
+            : isReserveOrYouth || sh.appearances <= 24
+              ? 22
+              : 34;
+          const leagueBootMin =
+            isReserveOrYouth || matchedLeague?.isYouth || expectedMatches <= 24
+              ? 14
+              : Math.max(16, Math.round(expectedMatches * 0.48));
+
+          const shoeAward = Array.isArray(state.awardsHistory)
+            ? state.awardsHistory.find(
+                (aw) => aw.season === sh.season && /golden\s*shoe/i.test(aw.awardName)
+              )
+            : undefined;
+          const m = shoeAward?.statsLine?.match(/(\d+)/);
           const shoeGoals = m ? Number(m[1]) : NaN;
-          const clearlyBeatLeader =
+          const beatsGlobalShoe =
             Number.isFinite(shoeGoals) &&
             shoeGoals > 0 &&
-            (sh.goals > shoeGoals || (sh.goals === shoeGoals && sh.squadTier !== 'First Team'));
-          if (clearlyBeatLeader) {
+            (sh.goals > shoeGoals || (sh.goals === shoeGoals && isReserveOrYouth));
+
+          // Check whether the recorded Golden Shoe winner played in the exact same league as the user
+          const shoeClub = shoeAward?.clubOrNation
+            ? state.clubs.find(
+                (c) => c.name.trim().toLowerCase() === shoeAward.clubOrNation.trim().toLowerCase()
+              )
+            : undefined;
+          const shoeWinnerInSameLeague = Boolean(
+            shoeAward &&
+              !shoeAward.isUser &&
+              !isYouthSeason &&
+              matchedLeague &&
+              shoeClub &&
+              shoeClub.leagueId === matchedLeague.id
+          );
+
+          if (beatsGlobalShoe || (!shoeWinnerInSameLeague && sh.goals >= leagueBootMin)) {
             addSilent({
-              name: `${sh.leagueName} Golden Boot`,
+              name: `${resolvedLeagueName} Golden Boot`,
               competitionType: 'Award',
               season: sh.season,
               seasonLabel: `${sh.season}/${sh.season + 1}`,

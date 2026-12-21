@@ -119,7 +119,7 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
           JSON.stringify((hydrated.seasonHistory || []).map((s) => s.trophies || [])) !== beforeHistory ||
           !hadCupTracking
         ) {
-          void saveCareerSlot(hydrated);
+          await saveCareerSlot(hydrated);
         }
         return hydrated;
       }
@@ -142,7 +142,7 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
             JSON.stringify((hydrated.seasonHistory || []).map((s) => s.trophies || [])) !== beforeHistory ||
             !hadCupTracking
           ) {
-            void saveCareerSlot(hydrated);
+            await saveCareerSlot(hydrated);
           }
           return hydrated;
         }

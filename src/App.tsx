@@ -696,6 +696,14 @@ export function App() {
       activePage={activePage}
       onNavigate={(page) => {
         if (page !== 'matchday') setOverrideFixture(null);
+        if ((page === 'career-history' || page === 'my-player') && gameState) {
+          const copy: GameState = structuredClone(gameState);
+          const added = reconcileTrophiesFromState(copy);
+          if (added.length > 0) {
+            setGameState(copy);
+            void persistIfAutosave(copy, true);
+          }
+        }
         setActivePage(page);
       }}
       onAdvanceDays={(d) => void handleAdvanceDays(d)}
