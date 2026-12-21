@@ -2335,6 +2335,179 @@ test('Weighted NPC scoring & assisting elevates star ST/CAM NPCs, balances user 
   );
 });
 
+test('Previous-season Golden Boots are recovered from seasonHistory, awardsHistory, news, and youth-club First Team leagues', () => {
+  const career = createNewCareer({
+    firstName: 'Leo',
+    surname: 'Finisher',
+    nationalityId: 'esp',
+    startingAge: 19,
+    hometown: 'Seville',
+    primaryPosition: 'CAM',
+    preferredFoot: 'Left',
+    heightCm: 175,
+    weightKg: 70,
+    playingStyle: 'Playmaker',
+    archetype: 'Creative Ten',
+    shirtNumber: 10,
+    personality: 'Ambitious',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#F59E0B',
+    },
+  });
+
+  // 1. Youth-club club assigned to First Team user still gets Champions & League Golden Boot
+  const youthLeague = career.leagues.find((l) => l.isYouth)!;
+  const youthClub = career.clubs.find((c) => c.leagueId === youthLeague.id)!;
+  career.player.clubId = youthClub.id;
+  career.player.squadTier = 'First Team';
+  career.player.stats.currentSeasonClub.appearances = 22;
+  career.player.stats.currentSeasonClub.goals = 30;
+  career.player.stats.currentSeasonCup = {
+    ...career.player.stats.currentSeasonClub,
+    appearances: 0, starts: 0, minutes: 0, goals: 0, assists: 0, cleanSheets: 0, ratingSum: 0,
+  };
+  for (const f of youthLeague.fixtures) f.played = true;
+  for (const r of youthLeague.standings) {
+    r.played = 22;
+    r.points = r.clubId === youthClub.id ? 60 : 30;
+  }
+  const byId = new Map(career.clubs.map((c) => [c.id, c]));
+  const leaders = computeLeagueLeaders(youthLeague, byId, career.aiPlayers, career.player, { limit: 3 });
+  assert.equal(leaders.userScorerRank, 1, 'First Team user at youth-league club should appear in Golden Boot race');
+  checkAndAwardCompletedLeagueTrophies(career, false);
+  assert.ok(
+    career.trophies?.some((t) => t.name === `${youthLeague.name} Golden Boot` && t.season === career.season),
+    'Expected youth-club First Team user to win their own league Golden Boot'
+  );
+
+  // 2. Legacy multi-season recovery in a fresh career now in season 2029
+  const legacy = createNewCareer({
+    firstName: 'Leo',
+    surname: 'Finisher',
+    nationalityId: 'esp',
+    startingAge: 21,
+    hometown: 'Seville',
+    primaryPosition: 'CAM',
+    preferredFoot: 'Left',
+    heightCm: 175,
+    weightKg: 70,
+    playingStyle: 'Playmaker',
+    archetype: 'Creative Ten',
+    shirtNumber: 10,
+    personality: 'Ambitious',
+    pathway: 'Local Talent',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#F59E0B',
+    },
+  });
+  legacy.season = 2029;
+  legacy.currentDate = '2029-09-10';
+  legacy.trophies = [];
+  legacy.seasonHistory = [
+    // 2026: user won Golden Shoe (normalized "(You)" name) -> recovers BOTH European Golden Shoe & League Golden Boot
+    {
+      season: 2026,
+      clubName: 'Real Betis',
+      squadTier: 'First Team',
+      leagueName: 'La Liga',
+      appearances: 36,
+      goals: 34,
+      assists: 15,
+      avgRating: 8.2,
+      trophies: [],
+    },
+    // 2027: user played U18/Reserve and outscored the global AI Golden Shoe winner (27 > 22) -> recovers League Golden Boot
+    {
+      season: 2027,
+      clubName: 'Real Betis',
+      squadTier: 'U18',
+      leagueName: 'División de Honor Juvenil',
+      appearances: 22,
+      goals: 27,
+      assists: 9,
+      avgRating: 8.4,
+      trophies: [],
+    },
+    // 2028: low-goal season (9 < 25) -> must NOT falsely grant Golden Boot
+    {
+      season: 2028,
+      clubName: 'Real Betis',
+      squadTier: 'First Team',
+      leagueName: 'La Liga',
+      appearances: 28,
+      goals: 9,
+      assists: 8,
+      avgRating: 7.0,
+      trophies: [],
+    },
+  ];
+  legacy.awardsHistory = [
+    {
+      season: 2026,
+      awardName: 'Golden Shoe',
+      winnerId: 'old_id',
+      winnerName: 'Leo Finisher (You)',
+      clubOrNation: 'Real Betis',
+      isUser: false,
+      statsLine: '34 league goals',
+    },
+    {
+      season: 2027,
+      awardName: 'Golden Shoe',
+      winnerId: 'ai_99',
+      winnerName: 'Kylian AI',
+      clubOrNation: 'Paris SG',
+      isUser: false,
+      statsLine: '22 league goals',
+    },
+    {
+      season: 2028,
+      awardName: 'Golden Shoe',
+      winnerId: 'ai_99',
+      winnerName: 'Kylian AI',
+      clubOrNation: 'Paris SG',
+      isUser: false,
+      statsLine: '25 league goals',
+    },
+  ];
+  legacy.news = [
+    {
+      id: 'n_gb_hist',
+      date: '2028-05-20',
+      category: 'Club',
+      headline: 'GOLDEN BOOT! Leo Finisher wins Segunda División Golden Boot',
+      body: 'Leo Finisher finished top scorer.',
+      isUserRelated: true,
+    },
+  ];
+
+  const added = reconcileTrophiesFromState(legacy);
+  assert.ok(added.length >= 4, `Expected at least 4 recovered Golden Boot honors, got: ${added.join(', ')}`);
+  assert.ok(legacy.trophies!.some((t) => t.name === 'European Golden Shoe' && t.season === 2026));
+  assert.ok(legacy.trophies!.some((t) => t.name === 'La Liga Golden Boot' && t.season === 2026));
+  assert.ok(legacy.trophies!.some((t) => t.name === 'División de Honor Juvenil Golden Boot' && t.season === 2027));
+  assert.ok(legacy.trophies!.some((t) => t.name === 'Segunda División Golden Boot' && t.season === 2027));
+  assert.ok(!legacy.trophies!.some((t) => t.name === 'La Liga Golden Boot' && t.season === 2028), 'Low-goal season 2028 must not receive a false Golden Boot');
+  assert.ok(legacy.seasonHistory[0].trophies.includes('La Liga Golden Boot'), 'Mirrored into 2026 seasonHistory');
+  assert.ok(legacy.seasonHistory[1].trophies.includes('División de Honor Juvenil Golden Boot'), 'Mirrored into 2027 seasonHistory');
+
+  // Strict idempotency
+  assert.deepEqual(reconcileTrophiesFromState(legacy), [], 'Repeated Golden Boot sync must be idempotent');
+});
+
 
 
 

@@ -102,7 +102,7 @@ export function computeLeagueLeaders(
     const userMatchesThisLeague =
       isYouthTier && hasYouthLeague
         ? league.id === options!.userYouthLeagueId
-        : Boolean(userClub && !league.isYouth && userClub.leagueId === league.id);
+        : Boolean(userClub && userClub.leagueId === league.id);
 
     if (userMatchesThisLeague) {
       const stats = getUserLeagueSeasonStats(userPlayer);

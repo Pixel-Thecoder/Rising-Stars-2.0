@@ -110,10 +110,15 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
       });
       db.close();
       if (record?.payload && validateGameState(record.payload).valid) {
-        const beforeCount = Array.isArray(record.payload.trophies) ? record.payload.trophies.length : 0;
+        const beforeTrophies = JSON.stringify(record.payload.trophies || []);
+        const beforeHistory = JSON.stringify((record.payload.seasonHistory || []).map((s) => s.trophies || []));
         const hadCupTracking = record.payload.player.stats.currentSeasonCup !== undefined;
         const hydrated = hydrateV10Defaults(record.payload);
-        if ((hydrated.trophies?.length || 0) > beforeCount || !hadCupTracking) {
+        if (
+          JSON.stringify(hydrated.trophies || []) !== beforeTrophies ||
+          JSON.stringify((hydrated.seasonHistory || []).map((s) => s.trophies || [])) !== beforeHistory ||
+          !hadCupTracking
+        ) {
           void saveCareerSlot(hydrated);
         }
         return hydrated;
@@ -128,10 +133,15 @@ export async function loadCareerSlot(saveId: string): Promise<GameState | null> 
       if (raw) {
         const parsed = JSON.parse(raw);
         if (validateGameState(parsed).valid) {
-          const beforeCount = Array.isArray(parsed.trophies) ? parsed.trophies.length : 0;
+          const beforeTrophies = JSON.stringify(parsed.trophies || []);
+          const beforeHistory = JSON.stringify((parsed.seasonHistory || []).map((s: { trophies?: string[] }) => s.trophies || []));
           const hadCupTracking = parsed.player?.stats?.currentSeasonCup !== undefined;
           const hydrated = hydrateV10Defaults(parsed);
-          if ((hydrated.trophies?.length || 0) > beforeCount || !hadCupTracking) {
+          if (
+            JSON.stringify(hydrated.trophies || []) !== beforeTrophies ||
+            JSON.stringify((hydrated.seasonHistory || []).map((s) => s.trophies || [])) !== beforeHistory ||
+            !hadCupTracking
+          ) {
             void saveCareerSlot(hydrated);
           }
           return hydrated;

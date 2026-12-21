@@ -252,13 +252,23 @@ export const CareerHistoryView: React.FC<{
   onSyncTrophies?: () => void;
 }> = ({ state, onSyncTrophies }) => {
   const trophies = state.trophies || [];
+  const goldenBootCount = trophies.filter(
+    (t) => t.competitionType === 'Award' && /golden\s*(boot|shoe)/i.test(t.name)
+  ).length;
   return (
     <div className="space-y-6">
       <div className="bg-[#101829] border border-white/8 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-white">Trophy Cabinet ({trophies.length})</h3>
+            <h3 className="text-sm font-semibold text-white">
+              Trophy Cabinet ({trophies.length})
+              {goldenBootCount > 0 && (
+                <span className="ml-2 text-xs font-medium text-amber-300 tabular-nums">
+                  · {goldenBootCount} Golden {goldenBootCount === 1 ? 'Boot' : 'Boots'}
+                </span>
+              )}
+            </h3>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-400 hidden sm:inline">

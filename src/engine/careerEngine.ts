@@ -1396,7 +1396,8 @@ export function checkAndAwardCompletedLeagueTrophies(
       }
     }
 
-    const userWonSeniorLeague = !isYouthTier && !lg.isYouth && champRow.clubId === userClub.id;
+    const userWonSeniorLeague =
+      !isYouthTier && champRow.clubId === userClub.id && (!lg.isYouth || lg.id === userClub.leagueId);
     const userWonYouthLeague = isYouthTier && youthLeague?.id === lg.id && champRow.clubId === youthClubId;
     const userWonSeniorWithoutYouth = isYouthTier && !youthLeague && !lg.isYouth && champRow.clubId === userClub.id;
 
@@ -1419,7 +1420,7 @@ export function checkAndAwardCompletedLeagueTrophies(
     }
 
     const userPlaysInLeague =
-      (!isYouthTier && !lg.isYouth && lg.id === userClub.leagueId) ||
+      (!isYouthTier && lg.id === userClub.leagueId) ||
       (isYouthTier && youthLeague?.id === lg.id) ||
       (isYouthTier && !youthLeague && !lg.isYouth && lg.id === userClub.leagueId);
     if (userPlaysInLeague) {
@@ -1629,15 +1630,26 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
   const historySeasons = Array.isArray(state.seasonHistory) ? state.seasonHistory.map((s) => s.season) : [];
   const careerStartSeason = historySeasons.length > 0 ? Math.min(...historySeasons, currentSeason) : currentSeason;
 
+  const normalizePerson = (name: string) =>
+    name.replace(/\(you\)/gi, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const fullNameNorm = normalizePerson(fullName);
   const hasNameSeason = (name: string, season: number): boolean => {
     const norm = name.trim().toLowerCase();
     return state.trophies!.some((t) => t.season === season && t.name.trim().toLowerCase() === norm);
   };
+  const hasLeagueGoldenBootSeason = (season: number): boolean =>
+    state.trophies!.some(
+      (t) =>
+        t.season === season &&
+        /golden\s*boot/i.test(t.name) &&
+        !/world\s*cup/i.test(t.name)
+    );
   const hasAnyName = (name: string): boolean => {
     const norm = name.trim().toLowerCase();
     return state.trophies!.some((t) => t.name.trim().toLowerCase() === norm);
   };
   const addSilent = (record: Omit<TrophyRecord, 'id'>) => {
+    if (hasNameSeason(record.name, record.season)) return;
     if (awardTrophyToUser(state, record, { silent: true })) {
       added.push(`${record.name} (${record.seasonLabel})`);
     }
@@ -1750,11 +1762,11 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
       const matchesUser =
         aw.isUser ||
         aw.winnerId === p.id ||
-        (fullNameLower && aw.winnerName && aw.winnerName.trim().toLowerCase() === fullNameLower);
+        (fullNameNorm && aw.winnerName && normalizePerson(aw.winnerName) === fullNameNorm);
       if (!matchesUser) continue;
       if (/golden\s*(shoe|boot)/i.test(aw.awardName)) {
-        const mappedName =
-          aw.awardName.trim().toLowerCase() === 'golden shoe' ? 'European Golden Shoe' : aw.awardName.trim();
+        const isGlobalShoe = aw.awardName.trim().toLowerCase() === 'golden shoe';
+        const mappedName = isGlobalShoe ? 'European Golden Shoe' : aw.awardName.trim();
         if (!hasNameSeason(mappedName, aw.season) && !hasNameSeason(aw.awardName, aw.season)) {
           addSilent({
             name: mappedName,
@@ -1766,6 +1778,21 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
             wonByUser: true,
           });
         }
+        // Winning the global European Golden Shoe implies also winning that season's league Golden Boot
+        if (isGlobalShoe && !hasLeagueGoldenBootSeason(aw.season) && Array.isArray(state.seasonHistory)) {
+          const histMatch = state.seasonHistory.find((sh) => sh.season === aw.season);
+          if (histMatch?.leagueName && histMatch.leagueName !== 'Academy') {
+            addSilent({
+              name: `${histMatch.leagueName} Golden Boot`,
+              competitionType: 'Award',
+              season: aw.season,
+              seasonLabel: `${aw.season}/${aw.season + 1}`,
+              date: `${aw.season + 1}-06-15`,
+              clubOrNation: histMatch.clubName || aw.clubOrNation || userClub?.name || 'Your Club',
+              wonByUser: true,
+            });
+          }
+        }
       }
     }
   }
@@ -1773,19 +1800,55 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
   // 5. Previously completed seasonHistory snapshots
   if (Array.isArray(state.seasonHistory)) {
     for (const sh of state.seasonHistory) {
-      if (!Array.isArray(sh.trophies)) continue;
-      for (const rawName of sh.trophies) {
-        const cleanName = String(rawName || '').trim();
-        if (!cleanName || hasNameSeason(cleanName, sh.season)) continue;
-        addSilent({
-          name: cleanName,
-          competitionType: inferTrophyType(cleanName),
-          season: sh.season,
-          seasonLabel: `${sh.season}/${sh.season + 1}`,
-          date: `${sh.season + 1}-06-15`,
-          clubOrNation: sh.clubName,
-          wonByUser: true,
-        });
+      if (Array.isArray(sh.trophies)) {
+        for (const rawName of sh.trophies) {
+          const cleanName = String(rawName || '').trim();
+          if (!cleanName || hasNameSeason(cleanName, sh.season)) continue;
+          addSilent({
+            name: cleanName,
+            competitionType: inferTrophyType(cleanName),
+            season: sh.season,
+            seasonLabel: `${sh.season}/${sh.season + 1}`,
+            date: `${sh.season + 1}-06-15`,
+            clubOrNation: sh.clubName,
+            wonByUser: true,
+          });
+        }
+      }
+
+      // Recover previous-season League Golden Boot for legacy saves where seasonHistory
+      // was recorded before Golden Boot trophy tracking existed and the user outscored
+      // the recorded global Golden Shoe AI leader for that same season.
+      if (
+        sh.season < currentSeason &&
+        sh.goals > 0 &&
+        sh.leagueName &&
+        sh.leagueName !== 'Academy' &&
+        !hasLeagueGoldenBootSeason(sh.season) &&
+        Array.isArray(state.awardsHistory)
+      ) {
+        const shoeAward = state.awardsHistory.find(
+          (aw) => aw.season === sh.season && /golden\s*shoe/i.test(aw.awardName)
+        );
+        if (shoeAward) {
+          const m = shoeAward.statsLine?.match(/(\d+)/);
+          const shoeGoals = m ? Number(m[1]) : NaN;
+          const clearlyBeatLeader =
+            Number.isFinite(shoeGoals) &&
+            shoeGoals > 0 &&
+            (sh.goals > shoeGoals || (sh.goals === shoeGoals && sh.squadTier !== 'First Team'));
+          if (clearlyBeatLeader) {
+            addSilent({
+              name: `${sh.leagueName} Golden Boot`,
+              competitionType: 'Award',
+              season: sh.season,
+              seasonLabel: `${sh.season}/${sh.season + 1}`,
+              date: `${sh.season + 1}-06-15`,
+              clubOrNation: sh.clubName,
+              wonByUser: true,
+            });
+          }
+        }
       }
     }
   }
@@ -1793,7 +1856,9 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
   // 6. Existing Trophy & Golden Boot Award timeline entries
   if (Array.isArray(state.timeline)) {
     for (const entry of state.timeline) {
-      const isGoldenAwardEntry = entry.type === 'Award' && /golden\s*(boot|shoe)/i.test(entry.title);
+      const isGoldenAwardEntry =
+        (entry.type === 'Award' || entry.type === 'Milestone' || entry.type === 'Season Summary') &&
+        /golden\s*(boot|shoe)/i.test(entry.title);
       if (entry.type !== 'Trophy' && !isGoldenAwardEntry) continue;
       const cleanName = entry.title.replace(/^Won\s+/i, '').trim();
       if (!cleanName || hasNameSeason(cleanName, entry.season)) continue;
@@ -1808,6 +1873,35 @@ export function reconcileTrophiesFromState(state: GameState): string[] {
           cType === 'World Cup' || cType === 'International'
             ? userCountry?.name || userClub?.name || 'National Team'
             : userClub?.name || 'Your Club',
+        wonByUser: true,
+      });
+    }
+  }
+
+  // 6b. Existing user-related Golden Boot / Golden Shoe news headlines
+  if (Array.isArray(state.news) && fullNameNorm) {
+    for (const item of state.news) {
+      if (!/golden\s*(boot|shoe)/i.test(item.headline)) continue;
+      const headlineLower = item.headline.toLowerCase();
+      if (!headlineLower.includes(fullNameNorm)) continue;
+      const match = item.headline.match(/(?:wins|won|claims|claimed)\s+(?:the\s+)?(.+?)\s*$/i);
+      const awardTitle = match?.[1]?.replace(/[.!]+$/, '').trim();
+      if (!awardTitle || !/golden\s*(boot|shoe)/i.test(awardTitle)) continue;
+      const y = Number(item.date?.slice(0, 4));
+      const m = Number(item.date?.slice(5, 7));
+      const inferredSeason = Number.isFinite(y) && Number.isFinite(m) ? (m >= 7 ? y : y - 1) : currentSeason;
+      if (hasNameSeason(awardTitle, inferredSeason)) continue;
+      addSilent({
+        name: awardTitle,
+        competitionType: 'Award',
+        season: inferredSeason,
+        seasonLabel: /world\s*cup/i.test(awardTitle)
+          ? String(inferredSeason)
+          : `${inferredSeason}/${inferredSeason + 1}`,
+        date: item.date || state.currentDate,
+        clubOrNation: /world\s*cup/i.test(awardTitle)
+          ? userCountry?.name || p.nationality
+          : userClub?.name || 'Your Club',
         wonByUser: true,
       });
     }
@@ -1942,14 +2036,25 @@ function processSeasonTransition(state: GameState, rng: () => number): string[] 
     .filter((t) => t.season === state.season)
     .map((t) => t.name);
 
-  // Snapshot completed season
+  // Snapshot completed season using the league the user actually played in
+  const isYouthTierTransition = p.squadTier !== 'First Team' && p.squadTier !== 'Reserve';
+  const { youthLeague: transitionYouthLeague } = findYouthLeagueAndClub(
+    state.leagues,
+    userClub,
+    state.clubs,
+    p.squadTier
+  );
+  const effectiveLeagueName =
+    isYouthTierTransition && transitionYouthLeague
+      ? transitionYouthLeague.name
+      : userLeague?.name || 'Academy';
   const sClub = p.stats.currentSeasonClub;
   const avgRat = sClub.appearances > 0 ? Number((sClub.ratingSum / sClub.appearances).toFixed(2)) : 0;
   state.seasonHistory.push({
     season: state.season,
     clubName: userClub.name,
     squadTier: p.squadTier,
-    leagueName: userLeague?.name || 'Academy',
+    leagueName: effectiveLeagueName,
     appearances: sClub.appearances,
     goals: sClub.goals,
     assists: sClub.assists,
