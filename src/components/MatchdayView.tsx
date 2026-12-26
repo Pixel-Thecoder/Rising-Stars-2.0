@@ -21,7 +21,7 @@ import {
 import { formatAttributeLabel } from '../engine/signatureMovesEngine';
 import { computeLivePitchFrame } from '../engine/pitchSimulation';
 import { ClubCrest } from './PlayerPortrait';
-import { Play, Pause, FastForward, CheckCircle2, RotateCcw, Sparkles } from 'lucide-react';
+import { Play, Pause, FastForward, CheckCircle2, RotateCcw, Sparkles, Lock } from 'lucide-react';
 
 interface MatchdayViewProps {
   state: GameState;
@@ -145,7 +145,11 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
         ? 'away'
         : 'home';
 
+  const isDateLockedIntl =
+    isIntlFixture && Boolean(fixture.date) && fixture.date > state.currentDate;
+
   const startMatch = () => {
+    if (isDateLockedIntl) return;
     setStagedChoiceId(null);
     setIsResolvingChoice(false);
     const fresh = createLiveMatchSession(
@@ -174,6 +178,7 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
   };
 
   const simInstantToEnd = () => {
+    if (isDateLockedIntl) return;
     if (session?.pendingKeyMoment) return; // Never let background sim override an active decision
     setStagedChoiceId(null);
     if (!session) {
@@ -374,12 +379,23 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
             </div>
           </div>
 
+          {isDateLockedIntl && (
+            <div className="flex items-center gap-2.5 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs">
+              <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                Scheduled for <strong className="tabular-nums">{fixture.date}</strong> (current date{' '}
+                <span className="tabular-nums">{state.currentDate}</span>). Advance the calendar from the top bar to reach this international fixture.
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-end gap-3 pt-4 border-t border-white/8">
             <button
               type="button"
               data-instant-sim="true"
+              disabled={isDateLockedIntl}
               onClick={simInstantToEnd}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#080E1A] hover:bg-white/5 border border-white/10 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-medium text-slate-200 cursor-pointer whitespace-nowrap"
             >
               <FastForward className="w-4 h-4 text-slate-400" />
               Instant Result
@@ -387,11 +403,16 @@ export const MatchdayView: React.FC<MatchdayViewProps> = ({
             <button
               type="button"
               data-kickoff="true"
+              disabled={isDateLockedIntl}
               onClick={startMatch}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer whitespace-nowrap"
             >
-              <Play className="w-4 h-4" />
-              {state.settings.simSpeed === 'Instant' ? 'Simulate Instant Match' : `Kick Off (${state.settings.simSpeed})`}
+              {isDateLockedIntl ? <Lock className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              {isDateLockedIntl
+                ? `Locked until ${fixture.date}`
+                : state.settings.simSpeed === 'Instant'
+                  ? 'Simulate Instant Match'
+                  : `Kick Off (${state.settings.simSpeed})`}
             </button>
           </div>
         </div>

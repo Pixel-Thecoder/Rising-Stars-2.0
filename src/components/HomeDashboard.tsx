@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivePage, GameState } from '../types/game';
 import { PlayerPortrait, ClubCrest } from './PlayerPortrait';
-import { ArrowRight, PlayCircle, Mic, Dumbbell, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, PlayCircle, Mic, Dumbbell, CheckCircle2, Lock } from 'lucide-react';
 import { computePlayingIdentity } from '../engine/signatureMovesEngine';
 import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 
@@ -52,6 +52,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const leagueStrength = getLeagueStrengthInfo(state.leagueRankings, league?.id);
   const identity = computePlayingIdentity(p, state.signatureMoves, state.decisionMemory);
   const nextFixture = state.upcomingFixtures[0];
+  const isNextIntlLocked = Boolean(
+    nextFixture &&
+      (nextFixture.competitionType === 'International' || nextFixture.competitionType === 'World Cup') &&
+      nextFixture.date &&
+      nextFixture.date > state.currentDate
+  );
   const lastMatch = state.recentMatches[0];
   const pendingInterview = state.interviews.find((i) => i.status === 'Pending');
   const activeObjectives = state.objectives.filter((o) => !o.completed).slice(0, 3);
@@ -161,7 +167,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {nextFixture ? (
               <>
                 <p className="text-sm font-semibold text-white">{nextFixture.competitionName}</p>
-                <p className="text-xs text-slate-400 tabular-nums mt-0.5">{nextFixture.date}</p>
+                <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+                  {nextFixture.date}
+                  {isNextIntlLocked && (
+                    <span className="ml-1.5 text-amber-300 font-medium">· Unlocks {nextFixture.date}</span>
+                  )}
+                </p>
 
                 <div className="my-5 flex items-center justify-between gap-3 py-3 border-y border-white/8">
                   <div className="flex items-center gap-2 min-w-0">
@@ -194,11 +205,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <button
               type="button"
               onClick={onPlayMatch}
-              disabled={!nextFixture}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-sm font-semibold cursor-pointer"
+              disabled={!nextFixture || isNextIntlLocked}
+              title={
+                isNextIntlLocked
+                  ? `Scheduled for ${nextFixture?.date} — advance calendar to unlock.`
+                  : undefined
+              }
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
             >
-              <PlayCircle className="w-4 h-4" />
-              Enter Matchday
+              {isNextIntlLocked ? <Lock className="w-4 h-4" /> : <PlayCircle className="w-4 h-4" />}
+              {isNextIntlLocked ? `Locked until ${nextFixture?.date}` : 'Enter Matchday'}
             </button>
             <button
               type="button"

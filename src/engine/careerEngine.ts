@@ -54,6 +54,7 @@ import { createInitialWorldCup, getWorldCupRunnerUpName } from './worldCupEngine
 import {
   advanceToNextIntlEdition,
   createInternationalTournaments,
+  getNextUserIntlMatch,
 } from './internationalTournamentsEngine';
 import { evaluatePostMatchInterview, InterviewContextFlags } from './interviewEngine';
 import {
@@ -449,6 +450,13 @@ export function findYouthLeagueAndClub(
   return { youthLeague, youthClubId: matchedId };
 }
 
+function daysBetweenIso(earlierIso: string, laterIso: string): number {
+  const a = Date.parse(`${earlierIso}T00:00:00Z`);
+  const b = Date.parse(`${laterIso}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 9999;
+  return Math.round((b - a) / 86400000);
+}
+
 export function buildUserUpcomingFixtures(
   leagues: GameState['leagues'],
   club: Club,
@@ -457,54 +465,74 @@ export function buildUserUpcomingFixtures(
   fromDate: string,
   competitions?: GameState['competitions'],
   internationalTournaments?: GameState['internationalTournaments'],
-  userCountryId?: string
+  userCountryId?: string,
+  worldCup?: GameState['worldCup']
 ): Fixture[] {
   const clubLeague = leagues.find((l) => l.id === club.leagueId);
   const { youthLeague, youthClubId } = findYouthLeagueAndClub(leagues, club, allClubs, squadTier);
   const clubsById = new Map(allClubs.map((c) => [c.id, c]));
 
-  // Gather unplayed UEFA Nations League / International Tournament fixtures involving the user's nation
-  const intlFixtures: Fixture[] = [];
+  // Gather unplayed International Tournament & World Cup fixtures involving the user's nation.
+  // - Due fixtures (date <= fromDate, within active 28-day window) rise to the front for Next Match.
+  // - Future fixtures (date > fromDate) sit chronologically behind earlier club fixtures and stay date-locked until due.
+  const dueIntlFixtures: Fixture[] = [];
+  const futureIntlFixtures: Fixture[] = [];
+  const pushIntlCandidate = (fx: Fixture) => {
+    if (!fx.date || fx.date <= fromDate) {
+      const overdueDays = fx.date ? daysBetweenIso(fx.date, fromDate) : 0;
+      if (overdueDays <= 28) {
+        dueIntlFixtures.push(fx);
+      }
+    } else {
+      futureIntlFixtures.push(fx);
+    }
+  };
+
   if (internationalTournaments && userCountryId) {
     for (const t of internationalTournaments) {
-      const nextG = t.groupMatches.find(
-        (m) => !m.played && (!m.date || m.date >= fromDate) && (m.homeId === userCountryId || m.awayId === userCountryId)
-      );
-      if (nextG) {
-        intlFixtures.push({
-          id: nextG.id,
-          competitionId: t.id,
-          competitionName: `${t.name} ${t.editionLabel}`,
-          competitionType: 'International',
-          date: nextG.date || fromDate,
-          homeClubId: nextG.homeId,
-          awayClubId: nextG.awayId,
-          homeName: nextG.homeName,
-          awayName: nextG.awayName,
-          isKnockout: false,
-          played: false,
-        });
-      }
-      const nextK = t.knockoutMatches.find(
-        (m) => !m.played && (!m.date || m.date >= fromDate) && (m.homeId === userCountryId || m.awayId === userCountryId)
-      );
-      if (nextK) {
-        intlFixtures.push({
-          id: nextK.id,
-          competitionId: t.id,
-          competitionName: `${t.name} ${t.editionLabel} (${nextK.stage})`,
-          competitionType: 'International',
-          date: nextK.date || fromDate,
-          homeClubId: nextK.homeId,
-          awayClubId: nextK.awayId,
-          homeName: nextK.homeName,
-          awayName: nextK.awayName,
-          isKnockout: true,
-          played: false,
-        });
-      }
+      const nextMatch = getNextUserIntlMatch(t, userCountryId);
+      if (!nextMatch) continue;
+      const isKo = nextMatch.stage !== 'Group';
+      pushIntlCandidate({
+        id: nextMatch.id,
+        competitionId: t.id,
+        competitionName: isKo ? `${t.name} ${t.editionLabel} (${nextMatch.stage})` : `${t.name} ${t.editionLabel}`,
+        competitionType: 'International',
+        date: nextMatch.date || fromDate,
+        homeClubId: nextMatch.homeId,
+        awayClubId: nextMatch.awayId,
+        homeName: nextMatch.homeName,
+        awayName: nextMatch.awayName,
+        isKnockout: isKo,
+        played: false,
+      });
     }
   }
+
+  if (worldCup && worldCup.phase !== 'Completed' && userCountryId) {
+    const wcPool = worldCup.phase === 'Knockout' ? worldCup.knockoutMatches : worldCup.groupMatches;
+    const nextWcMatch = wcPool
+      .filter((m) => !m.played && (m.homeId === userCountryId || m.awayId === userCountryId))
+      .sort((a, b) => (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31'))[0];
+    if (nextWcMatch) {
+      const isKo = nextWcMatch.stage !== 'Group';
+      pushIntlCandidate({
+        id: nextWcMatch.id,
+        competitionId: `wc_${worldCup.year}`,
+        competitionName: `FIFA World Cup ${worldCup.year} (${nextWcMatch.stage})`,
+        competitionType: 'World Cup',
+        date: nextWcMatch.date || fromDate,
+        homeClubId: nextWcMatch.homeId,
+        awayClubId: nextWcMatch.awayId,
+        homeName: nextWcMatch.homeName,
+        awayName: nextWcMatch.awayName,
+        isKnockout: isKo,
+        played: false,
+      });
+    }
+  }
+
+  dueIntlFixtures.sort((a, b) => a.date.localeCompare(b.date));
 
   // Gather unplayed cup / continental ties involving the user's senior club
   const cupFixtures: Fixture[] = [];
@@ -536,7 +564,7 @@ export function buildUserUpcomingFixtures(
     }
   }
 
-  // If player is in Youth Academy (U15-U21), schedule their academy matches (matching their club or mapped youth club in that country)
+  // If player is in Youth Academy (U15-U21), schedule their academy matches (plus any due senior international fixtures)
   if (squadTier !== 'First Team' && squadTier !== 'Reserve' && youthLeague) {
     const youthFixtures = youthLeague.fixtures
       .filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === youthClubId || f.awayClubId === youthClubId))
@@ -548,14 +576,18 @@ export function buildUserUpcomingFixtures(
         homeName: f.homeClubId === youthClubId ? `${club.name} ${squadTier}` : f.homeName.replace(/\bU\d+\b/, squadTier),
         awayName: f.awayClubId === youthClubId ? `${club.name} ${squadTier}` : f.awayName.replace(/\bU\d+\b/, squadTier),
       }));
-    if (youthFixtures.length > 0) return youthFixtures;
+    const mergedYouth = [...dueIntlFixtures, ...youthFixtures].slice(0, 12);
+    if (mergedYouth.length > 0) return mergedYouth;
   }
 
   const seniorFixtures = clubLeague
     ? clubLeague.fixtures.filter((f) => !f.played && f.date >= fromDate && (f.homeClubId === club.id || f.awayClubId === club.id)).slice(0, 8)
     : [];
 
-  const merged = [...seniorFixtures, ...cupFixtures, ...intlFixtures].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 12);
+  const upcomingClubAndFutureIntl = [...seniorFixtures, ...cupFixtures, ...futureIntlFixtures].sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+  const merged = [...dueIntlFixtures, ...upcomingClubAndFutureIntl].slice(0, 12);
   if (merged.length > 0) return merged;
 
   // Fallback friendly if offseason
@@ -779,7 +811,7 @@ export function advanceCalendarDays(state: GameState, days: number): { state: Ga
   }
 
   // Check End-of-Season transition (June 15 of season + 1)
-  if (cur.getUTCFullYear() > state.season && month >= 6) {
+  if (cur.getUTCFullYear() > state.season && ((month === 6 && cur.getUTCDate() >= 15) || month > 6)) {
     const seasonMsgs = processSeasonTransition(state, rng);
     notifications.push(...seasonMsgs);
   }
@@ -795,10 +827,11 @@ export function advanceCalendarDays(state: GameState, days: number): { state: Ga
     club,
     state.player.squadTier,
     state.clubs,
-    newDate,
+    state.currentDate,
     state.competitions,
     state.internationalTournaments,
-    activeIntlCountryId
+    activeIntlCountryId,
+    state.worldCup
   );
   state.updatedAt = new Date().toISOString();
 
@@ -1149,8 +1182,9 @@ export function processMatchCompletion(
     }
   }
 
-  // Advance calendar 3 days past match, sync league matchday fixtures, and refresh user fixtures
-  const nextCur = new Date(summary.date + 'T00:00:00Z');
+  // Advance calendar 3 days past match (never rewinding currentDate), sync league matchday fixtures, and refresh user fixtures
+  const anchorDate = summary.date >= state.currentDate ? summary.date : state.currentDate;
+  const nextCur = new Date(anchorDate + 'T00:00:00Z');
   nextCur.setUTCDate(nextCur.getUTCDate() + 3);
   state.currentDate = nextCur.toISOString().slice(0, 10);
   const club = state.clubs.find((c) => c.id === p.clubId)!;
@@ -1167,7 +1201,8 @@ export function processMatchCompletion(
       state.currentDate,
       state.competitions,
       state.internationalTournaments,
-      activeIntlCountryId
+      activeIntlCountryId,
+      state.worldCup
     );
   }
   const clubsById = new Map(state.clubs.map((c) => [c.id, c]));
@@ -2329,13 +2364,20 @@ export function acceptTransferOffer(state: GameState, offerId: string): string {
     body: `${p.firstName} ${p.surname} arrives on a ${offer.contractYears}-year agreement with a promised ${offer.promisedRole} role.`,
     isUserRelated: true,
   });
+  const activeIntlCountryId =
+    p.nationalTeamStatus.currentLevel === 'Senior'
+      ? state.countries.find((c) => c.name === p.nationality)?.id
+      : undefined;
   state.upcomingFixtures = buildUserUpcomingFixtures(
     state.leagues,
     targetClub,
     p.squadTier,
     state.clubs,
     state.currentDate,
-    state.competitions
+    state.competitions,
+    state.internationalTournaments,
+    activeIntlCountryId,
+    state.worldCup
   );
   return `Completed ${offer.type.toLowerCase()} move to ${targetClub.name}!`;
 }

@@ -857,13 +857,20 @@ export function App() {
               });
             }
             if (userClub) {
+              const activeIntlCountryId =
+                copy.player.nationalTeamStatus.currentLevel === 'Senior'
+                  ? copy.countries.find((c) => c.name === copy.player.nationality)?.id
+                  : undefined;
               copy.upcomingFixtures = buildUserUpcomingFixtures(
                 copy.leagues,
                 userClub,
                 copy.player.squadTier,
                 copy.clubs,
                 copy.currentDate,
-                copy.competitions
+                copy.competitions,
+                copy.internationalTournaments,
+                activeIntlCountryId,
+                copy.worldCup
               );
             }
             setGameState(copy);
@@ -880,6 +887,10 @@ export function App() {
         <NationalTeamView
           state={gameState}
           onPlayInternationalMatch={(fix) => {
+            if (fix.date && fix.date > gameState.currentDate) {
+              pushToasts([`Locked until ${fix.date} — advance the calendar to unlock this international fixture.`]);
+              return;
+            }
             if (
               gameState.player.nationalTeamStatus.currentLevel !== 'Senior' &&
               gameState.internationalTournaments.some((t) => t.id === fix.competitionId)
@@ -1059,6 +1070,10 @@ export function App() {
             void persistIfAutosave(copy);
           }}
           onPlayWorldCupMatch={(fix) => {
+            if (fix.date && fix.date > gameState.currentDate) {
+              pushToasts([`Locked until ${fix.date} — advance the calendar to unlock this World Cup fixture.`]);
+              return;
+            }
             setOverrideFixture(fix);
             setActivePage('matchday');
           }}

@@ -34,8 +34,10 @@ import {
   advanceWorldCupKnockoutRound,
 } from './worldCupEngine';
 import {
+  canPlayIntlTournamentMatch,
   canSimulateIntlTournamentStage,
   createInternationalTournaments,
+  getNextUserIntlMatch,
   simulateIntlTournamentGroupStage,
   advanceIntlTournamentKnockoutRound,
   advanceToNextIntlEdition,
@@ -2643,6 +2645,134 @@ test('Live 2D tactical pitch computes all 22 moving spots, non-clashing kits, se
     assert.ok(kmFrame.ball.x < 20, `Expected ball inside left penalty box for away attack, got ${kmFrame.ball.x}`);
   }
 });
+
+test('Future international fixtures stay locked until due date and surface as Next Match when due', () => {
+  const career = createNewCareer({
+    firstName: 'Lukas',
+    surname: 'Kaiser',
+    nationalityId: 'ger',
+    startingAge: 21,
+    hometown: 'Munich',
+    primaryPosition: 'CM',
+    preferredFoot: 'Right',
+    heightCm: 181,
+    weightKg: 75,
+    playingStyle: 'Box-to-Box',
+    archetype: 'Tempo Controller',
+    shirtNumber: 8,
+    personality: 'Disciplined',
+    pathway: 'Established Youth International',
+    difficulty: 'Normal',
+    appearance: {
+      skinTone: '#D6A37C',
+      hairStyle: 'Short',
+      hairColor: '#2A1B12',
+      facialStyle: 'Clean',
+      eyeColor: '#2F241D',
+      bootColor: '#10B981',
+    },
+  });
+
+  career.player.squadTier = 'First Team';
+  career.player.nationalTeamStatus.calledUp = true;
+  career.player.nationalTeamStatus.currentLevel = 'Senior';
+  const userClub = career.clubs.find((c) => c.id === career.player.clubId)!;
+  const userLeague = career.leagues.find((l) => l.id === userClub.leagueId)!;
+
+  // 1. Stale June 2026 World Cup match (>28 days before 2026-08-10) must NOT hijack Next Match on career start
+  const startUpcoming = buildUserUpcomingFixtures(
+    career.leagues,
+    userClub,
+    'First Team',
+    career.clubs,
+    career.currentDate,
+    career.competitions,
+    career.internationalTournaments,
+    'ger',
+    career.worldCup
+  );
+  assert.notEqual(
+    startUpcoming[0]?.competitionType,
+    'World Cup',
+    'Stale 2026-06 World Cup match must not hijack career start Next Match on 2026-08-10'
+  );
+
+  // 2. Jan 9, 2029 scenario: EURO / International match scheduled in April 2029 is locked on 2029-01-09
+  career.currentDate = '2029-01-09';
+  const euro = career.internationalTournaments.find((t) => t.id === 'intl_uefa_euro')!;
+  euro.phase = 'GroupStage';
+  const gerGroupMatch = euro.groupMatches.find((m) => m.homeId === 'ger' || m.awayId === 'ger')!;
+  for (const m of euro.groupMatches) {
+    m.played = false;
+    m.date = m.id === gerGroupMatch.id ? '2029-04-12' : '2029-04-18';
+  }
+  // Ensure user's Nations League doesn't interfere before April
+  for (const t of career.internationalTournaments) {
+    if (t.id !== 'intl_uefa_euro') {
+      for (const m of t.groupMatches) m.date = '2029-06-15';
+      for (const m of t.knockoutMatches) m.date = '2029-06-25';
+    }
+  }
+  // Place a club league match in Jan 2029 before April
+  const clubLeagueFix = userLeague.fixtures.find((f) => !f.played && (f.homeClubId === userClub.id || f.awayClubId === userClub.id))!;
+  clubLeagueFix.date = '2029-01-14';
+
+  const nextGerMatch = getNextUserIntlMatch(euro, 'ger');
+  assert.equal(nextGerMatch?.id, gerGroupMatch.id);
+
+  const lockedGate = canPlayIntlTournamentMatch(nextGerMatch, '2029-01-09');
+  assert.equal(lockedGate.allowed, false, 'April 2029 international fixture must be locked on 2029-01-09');
+  assert.equal(lockedGate.unlockDate, '2029-04-12');
+
+  const stageLocked = canSimulateIntlTournamentStage(euro, '2029-01-09');
+  assert.equal(stageLocked.allowed, false, 'April 2029 international stage sim must be locked on 2029-01-09');
+
+  const janUpcoming = buildUserUpcomingFixtures(
+    career.leagues,
+    userClub,
+    'First Team',
+    career.clubs,
+    '2029-01-09',
+    career.competitions,
+    career.internationalTournaments,
+    'ger',
+    career.worldCup
+  );
+  assert.equal(janUpcoming[0]?.id, clubLeagueFix.id, 'Earlier Jan 2029 club match should be Next Match before April');
+
+  // 3. When calendar reaches April 12, 2029 (or advances 2 days past it to April 14), EURO match unlocks and rises to Next Match
+  const unlockedGate = canPlayIntlTournamentMatch(nextGerMatch, '2029-04-12');
+  assert.equal(unlockedGate.allowed, true, 'International fixture must unlock on its scheduled date 2029-04-12');
+
+  const aprilDueUpcoming = buildUserUpcomingFixtures(
+    career.leagues,
+    userClub,
+    'First Team',
+    career.clubs,
+    '2029-04-14',
+    career.competitions,
+    career.internationalTournaments,
+    'ger',
+    career.worldCup
+  );
+  assert.equal(
+    aprilDueUpcoming[0]?.id,
+    gerGroupMatch.id,
+    'Due international fixture within active window must rise to upcomingFixtures[0] (Next Match)'
+  );
+  assert.equal(aprilDueUpcoming[0]?.competitionType, 'International');
+
+  // 4. Using advanceCalendarDays onto April 12 preserves and surfaces the due international match in state.upcomingFixtures[0]
+  career.currentDate = '2029-04-11';
+  const { state: onMatchday } = advanceCalendarDays(career, 1);
+  assert.equal(onMatchday.currentDate, '2029-04-12');
+  assert.equal(
+    onMatchday.upcomingFixtures[0]?.id,
+    gerGroupMatch.id,
+    'advanceCalendarDays onto international fixture date must show it in Next Match'
+  );
+});
+
 
 
 

@@ -5,7 +5,11 @@ import { getLeagueStrengthInfo } from '../engine/leagueRankingEngine';
 import { findYouthLeagueAndClub } from '../engine/careerEngine';
 import { canSimulateCupRound, computeLeagueLeaders } from '../engine/competitionEngine';
 import { getUpcomingWorldCupEditions, sortGroupTeams } from '../engine/worldCupEngine';
-import { canSimulateIntlTournamentStage } from '../engine/internationalTournamentsEngine';
+import {
+  canPlayIntlTournamentMatch,
+  canSimulateIntlTournamentStage,
+  getNextUserIntlMatch,
+} from '../engine/internationalTournamentsEngine';
 
 export const CompetitionsView: React.FC<{
   state: GameState;
@@ -506,9 +510,9 @@ export const NationalTeamView: React.FC<{
     ? Array.from(new Set(activeTournament.teams.map((t) => t.group))).sort()
     : [];
   const nextUserMatch = activeTournament
-    ? activeTournament.groupMatches.find((m) => !m.played && (m.homeId === country.id || m.awayId === country.id)) ||
-      activeTournament.knockoutMatches.find((m) => !m.played && (m.homeId === country.id || m.awayId === country.id))
+    ? getNextUserIntlMatch(activeTournament, country.id)
     : undefined;
+  const userMatchGate = canPlayIntlTournamentMatch(nextUserMatch, state.currentDate);
 
   return (
     <div className="space-y-6">
@@ -529,6 +533,12 @@ export const NationalTeamView: React.FC<{
           {nextUserMatch && activeTournament && (
             <button
               type="button"
+              disabled={!userMatchGate.allowed}
+              title={
+                userMatchGate.allowed
+                  ? undefined
+                  : `Scheduled for ${userMatchGate.unlockDate} — advance the calendar to unlock this international fixture.`
+              }
               onClick={() =>
                 onPlayInternationalMatch({
                   id: nextUserMatch.id,
@@ -544,12 +554,14 @@ export const NationalTeamView: React.FC<{
                   played: false,
                 })
               }
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer shrink-0"
             >
-              <PlayCircle className="w-4 h-4" />
-              {p.nationalTeamStatus.currentLevel === 'Senior'
-                ? `Play ${activeTournament.kind} Next Fixture`
-                : `Join & Play ${activeTournament.kind}`}
+              {userMatchGate.allowed ? <PlayCircle className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+              {!userMatchGate.allowed
+                ? `Match unlocks ${userMatchGate.unlockDate}`
+                : p.nationalTeamStatus.currentLevel === 'Senior'
+                  ? `Play ${activeTournament.kind} Next Fixture`
+                  : `Join & Play ${activeTournament.kind}`}
             </button>
           )}
           <button
@@ -601,6 +613,12 @@ export const NationalTeamView: React.FC<{
               {nextUserMatch && (
                 <button
                   type="button"
+                  disabled={!userMatchGate.allowed}
+                  title={
+                    userMatchGate.allowed
+                      ? undefined
+                      : `Scheduled for ${userMatchGate.unlockDate} — advance the calendar to unlock this fixture.`
+                  }
                   onClick={() =>
                     onPlayInternationalMatch({
                       id: nextUserMatch.id,
@@ -616,10 +634,10 @@ export const NationalTeamView: React.FC<{
                       played: false,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
                 >
-                  <PlayCircle className="w-3.5 h-3.5" />
-                  Play Next Fixture
+                  {userMatchGate.allowed ? <PlayCircle className="w-3.5 h-3.5" /> : <Lock className="w-3 h-3" />}
+                  {userMatchGate.allowed ? 'Play Next Fixture' : `Unlocks ${userMatchGate.unlockDate}`}
                 </button>
               )}
               {activeTournament.phase === 'GroupStage' && onSimulateIntlGroup && (() => {
@@ -759,30 +777,43 @@ export const NationalTeamView: React.FC<{
                       </span>
                       <span className="truncate flex-1 text-right text-slate-100">{m.awayName} {m.awayFlag}</span>
                     </div>
-                    {!m.played && isUserMatch && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPlayInternationalMatch({
-                            id: m.id,
-                            competitionId: activeTournament.id,
-                            competitionName: `${activeTournament.name} ${activeTournament.editionLabel}`,
-                            competitionType: 'International',
-                            date: m.date || state.currentDate,
-                            homeClubId: m.homeId,
-                            awayClubId: m.awayId,
-                            homeName: m.homeName,
-                            awayName: m.awayName,
-                            isKnockout: false,
-                            played: false,
-                          })
-                        }
-                        className="w-full inline-flex items-center justify-center gap-1.5 mt-1 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold cursor-pointer"
-                      >
-                        <PlayCircle className="w-3.5 h-3.5" />
-                        {p.nationalTeamStatus.currentLevel === 'Senior' ? 'Play Match' : 'Join & Play Match'}
-                      </button>
-                    )}
+                    {!m.played && isUserMatch && (() => {
+                      const matchGate = canPlayIntlTournamentMatch(m, state.currentDate);
+                      return (
+                        <button
+                          type="button"
+                          disabled={!matchGate.allowed}
+                          title={
+                            matchGate.allowed
+                              ? undefined
+                              : `Scheduled for ${matchGate.unlockDate} — advance the calendar to play.`
+                          }
+                          onClick={() =>
+                            onPlayInternationalMatch({
+                              id: m.id,
+                              competitionId: activeTournament.id,
+                              competitionName: `${activeTournament.name} ${activeTournament.editionLabel}`,
+                              competitionType: 'International',
+                              date: m.date || state.currentDate,
+                              homeClubId: m.homeId,
+                              awayClubId: m.awayId,
+                              homeName: m.homeName,
+                              awayName: m.awayName,
+                              isKnockout: false,
+                              played: false,
+                            })
+                          }
+                          className="w-full inline-flex items-center justify-center gap-1.5 mt-1 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          {matchGate.allowed ? <PlayCircle className="w-3.5 h-3.5" /> : <Lock className="w-3 h-3" />}
+                          {!matchGate.allowed
+                            ? `Locked until ${matchGate.unlockDate}`
+                            : p.nationalTeamStatus.currentLevel === 'Senior'
+                              ? 'Play Match'
+                              : 'Join & Play Match'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -805,7 +836,7 @@ export const NationalTeamView: React.FC<{
                     >
                       <div className="flex items-center justify-between text-[10px] text-slate-400">
                         <span className="font-semibold text-emerald-400">
-                          {m.stage === 'QF' ? 'Quarter-Final' : m.stage === 'SF' ? 'Semi-Final' : 'Final'}
+                          {m.stage === 'R16' ? 'Round of 16' : m.stage === 'QF' ? 'Quarter-Final' : m.stage === 'SF' ? 'Semi-Final' : 'Final'}
                           {isUserMatch ? ' · Your Nation' : ''}
                         </span>
                         <span className="font-mono tabular-nums">{m.date}</span>
@@ -831,30 +862,43 @@ export const NationalTeamView: React.FC<{
                           {m.homePens !== undefined ? `AET · Pens: ${m.homePens}-${m.awayPens}` : 'After Extra Time'}
                         </p>
                       )}
-                      {!m.played && isUserMatch && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onPlayInternationalMatch({
-                              id: m.id,
-                              competitionId: activeTournament.id,
-                              competitionName: `${activeTournament.name} ${activeTournament.editionLabel} (${m.stage})`,
-                              competitionType: 'International',
-                              date: m.date || state.currentDate,
-                              homeClubId: m.homeId,
-                              awayClubId: m.awayId,
-                              homeName: m.homeName,
-                              awayName: m.awayName,
-                              isKnockout: true,
-                              played: false,
-                            })
-                          }
-                          className="w-full inline-flex items-center justify-center gap-1.5 mt-1 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          <PlayCircle className="w-3.5 h-3.5" />
-                          {p.nationalTeamStatus.currentLevel === 'Senior' ? 'Play Knockout Tie (ET & Pens)' : 'Join & Play Knockout Tie'}
-                        </button>
-                      )}
+                      {!m.played && isUserMatch && (() => {
+                        const matchGate = canPlayIntlTournamentMatch(m, state.currentDate);
+                        return (
+                          <button
+                            type="button"
+                            disabled={!matchGate.allowed}
+                            title={
+                              matchGate.allowed
+                                ? undefined
+                                : `Scheduled for ${matchGate.unlockDate} — advance the calendar to play.`
+                            }
+                            onClick={() =>
+                              onPlayInternationalMatch({
+                                id: m.id,
+                                competitionId: activeTournament.id,
+                                competitionName: `${activeTournament.name} ${activeTournament.editionLabel} (${m.stage})`,
+                                competitionType: 'International',
+                                date: m.date || state.currentDate,
+                                homeClubId: m.homeId,
+                                awayClubId: m.awayId,
+                                homeName: m.homeName,
+                                awayName: m.awayName,
+                                isKnockout: true,
+                                played: false,
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 mt-1 px-2.5 py-1.5 rounded-md bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-slate-400 disabled:border disabled:border-white/10 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
+                          >
+                            {matchGate.allowed ? <PlayCircle className="w-3.5 h-3.5" /> : <Lock className="w-3 h-3" />}
+                            {!matchGate.allowed
+                              ? `Locked until ${matchGate.unlockDate}`
+                              : p.nationalTeamStatus.currentLevel === 'Senior'
+                                ? 'Play Knockout Tie (ET & Pens)'
+                                : 'Join & Play Knockout Tie'}
+                          </button>
+                        );
+                      })()}
                     </div>
                   );
                 })

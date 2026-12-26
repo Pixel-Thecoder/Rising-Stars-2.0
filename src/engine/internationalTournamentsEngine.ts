@@ -432,8 +432,22 @@ export function simulateIntlTournamentGroupStage(
     sortedQuals.length >= 8 ? 'QF' : sortedQuals.length >= 4 ? 'SF' : 'Final';
 
   const koYear = tournament.kind === 'Nations League' ? tournament.year + 1 : tournament.year;
-  const koMonth = tournament.kind === 'Nations League' ? 5 : tournament.kind === 'AFCON' || tournament.kind === 'Asian Cup' ? 0 : 6;
-  const koStartDay = tournament.kind === 'Nations League' ? 4 : 20;
+  const koMonth =
+    tournament.kind === 'Nations League'
+      ? 5
+      : tournament.kind === 'AFCON' || tournament.kind === 'Asian Cup'
+        ? 0
+        : tournament.kind === 'Gold Cup'
+          ? 6
+          : 5;
+  const koStartDay =
+    tournament.kind === 'Nations League'
+      ? 4
+      : tournament.kind === 'AFCON' || tournament.kind === 'Asian Cup'
+        ? 22
+        : tournament.kind === 'Gold Cup'
+          ? 14
+          : 23;
 
   const knockoutMatches: WorldCupMatch[] = [];
   const half = Math.floor(sortedQuals.length / 2);
@@ -539,6 +553,35 @@ export function advanceIntlTournamentKnockoutRound(
   };
 }
 
+export function getNextUserIntlMatch(
+  tournament: InternationalTournament,
+  userCountryId: string | undefined
+): WorldCupMatch | undefined {
+  if (!userCountryId || tournament.phase === 'Completed') return undefined;
+  const pool =
+    tournament.phase === 'Knockout'
+      ? tournament.knockoutMatches
+      : tournament.groupMatches;
+  const matches = pool
+    .filter((m) => !m.played && (m.homeId === userCountryId || m.awayId === userCountryId))
+    .sort((a, b) => (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31'));
+  if (matches.length > 0) return matches[0];
+  // Fallback if knockout array already holds user fixture while phase is transitioning
+  return tournament.knockoutMatches
+    .filter((m) => !m.played && (m.homeId === userCountryId || m.awayId === userCountryId))
+    .sort((a, b) => (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31'))[0];
+}
+
+export function canPlayIntlTournamentMatch(
+  match: Pick<WorldCupMatch, 'played' | 'date'> | undefined,
+  currentDate: string
+): { allowed: boolean; unlockDate: string | null } {
+  if (!match || match.played) return { allowed: false, unlockDate: null };
+  const unlockDate = match.date || null;
+  if (!unlockDate) return { allowed: true, unlockDate: null };
+  return { allowed: currentDate >= unlockDate, unlockDate };
+}
+
 export function getIntlTournamentStageUnlockDate(tournament: InternationalTournament): string | null {
   if (tournament.phase === 'GroupStage') {
     const dates = tournament.groupMatches
@@ -548,7 +591,7 @@ export function getIntlTournamentStageUnlockDate(tournament: InternationalTourna
     return dates.length > 0 ? dates[dates.length - 1] : null;
   }
   if (tournament.phase === 'Knockout') {
-    const stageOrder: WorldCupMatch['stage'][] = ['QF', 'SF', 'Final'];
+    const stageOrder: WorldCupMatch['stage'][] = ['R16', 'QF', 'SF', 'Final'];
     for (const st of stageOrder) {
       const unplayed = tournament.knockoutMatches.filter((m) => m.stage === st && !m.played);
       if (unplayed.length > 0) {
